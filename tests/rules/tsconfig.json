@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "types": ["jest", "node"],
+    "noEmit": true,
+    "isolatedModules": false
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["node_modules"]
+}

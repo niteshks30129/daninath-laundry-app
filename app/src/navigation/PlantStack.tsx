@@ -1,0 +1,85 @@
+import React from "react";
+import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { useNavigation, type NavigationProp } from "@react-navigation/native";
+import { PlantHomeScreen } from "@/features/plant/PlantHomeScreen";
+import { PlantInvoicesScreen } from "@/features/plant/PlantInvoicesScreen";
+import { VerifyPickupToPlantScreen } from "@/features/plant/VerifyPickupToPlantScreen";
+import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
+import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
+import { NotificationBell } from "@/features/notifications/NotificationBell";
+
+export type PlantStackParamList = {
+  Home: undefined;
+  Invoices: undefined;
+  VerifyPickupToPlant: { invoiceId: string };
+  InvoiceDetail: { invoiceId: string };
+  Notifications: undefined;
+};
+
+const Stack = createNativeStackNavigator<PlantStackParamList>();
+
+export function PlantStack() {
+  return (
+    <Stack.Navigator>
+      <Stack.Screen
+        name="Home"
+        component={PlantHomeScreen}
+        options={({ navigation }) => ({
+          title: "Daninath · Plant",
+          headerRight: () => (
+            <NotificationBell
+              onPress={() => navigation.navigate("Notifications")}
+            />
+          ),
+        })}
+      />
+      <Stack.Screen
+        name="Invoices"
+        component={PlantInvoicesScreen}
+        options={{ title: "Invoices" }}
+      />
+      <Stack.Screen
+        name="VerifyPickupToPlant"
+        component={VerifyPickupToPlantScreen}
+        options={{ title: "Verify pickup handover" }}
+      />
+      <Stack.Screen
+        name="InvoiceDetail"
+        component={InvoiceDetailWrapper}
+        options={{ title: "Invoice" }}
+      />
+      <Stack.Screen
+        name="Notifications"
+        component={NotificationsWrapper}
+        options={{ title: "Notifications" }}
+      />
+    </Stack.Navigator>
+  );
+}
+
+function InvoiceDetailWrapper({
+  route,
+}: {
+  route: { params: PlantStackParamList["InvoiceDetail"] };
+}) {
+  const nav = useNavigation<NavigationProp<PlantStackParamList>>();
+  return (
+    <InvoiceDetailScreen
+      invoiceId={route.params.invoiceId}
+      onVerifyPickupToPlant={(invoiceId) =>
+        nav.navigate("VerifyPickupToPlant", { invoiceId })
+      }
+    />
+  );
+}
+
+function NotificationsWrapper() {
+  const nav = useNavigation<NavigationProp<PlantStackParamList>>();
+  return (
+    <NotificationsListScreen
+      onOpenInvoice={(invoiceId) =>
+        nav.navigate("InvoiceDetail", { invoiceId })
+      }
+    />
+  );
+}

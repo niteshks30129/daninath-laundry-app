@@ -1,0 +1,27 @@
+{
+  "name": "daninath-laundary-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Daninath Laundry Workflow — React Native + Firebase (Spark) monorepo",
+  "packageManager": "pnpm@9.12.0",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "build:shared": "pnpm --filter @laundry/shared build",
+    "dev:app": "pnpm --filter @laundry/app start",
+    "emu": "firebase emulators:start --import=./.emulator-data --export-on-exit",
+    "emu:fresh": "firebase emulators:start",
+    "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes",
+    "lint": "pnpm -r lint",
+    "typecheck": "pnpm -r typecheck",
+    "test:rules": "pnpm --filter @laundry/rules-tests test",
+    "clean": "pnpm -r exec rimraf dist .turbo node_modules"
+  },
+  "devDependencies": {
+    "firebase-tools": "^13.23.0",
+    "prettier": "^3.3.3",
+    "rimraf": "^6.0.1",
+    "typescript": "^5.5.4"
+  }
+}

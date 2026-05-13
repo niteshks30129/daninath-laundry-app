@@ -1,0 +1,475 @@
+rules_version = '2';
+
+// ============================================================
+// Daninath Laundry — Firestore Security Rules (Phase 5, Spark)
+//
+// Spark plan: no Cloud Functions, no custom claims. Role lives on
+// /users/{uid}.role and is read via get() per rule evaluation.
+//
+// Phase 5 scope (adds plants to Phase 4):
+//   - /system/health           : public read.
+//   - /users/{uid}             : Phase 2 unchanged.
+//   - /shops/{shopId}          : admin write; shop owner / active users read.
+//   - /plants/{plantId}        : admin write; active users read (pickup
+//                                needs the list to assign on T3).
+//   - /counters/{counterId}    : monotonic +1 for shop or admin.
+//   - /invoices/{invoiceId}    : create by shop owner (or admin); state-machine
+//                                gated updates; partial-payment loop; locked
+//                                immutable fields.
+//     /statusHistory/{auto}    : append-only.
+//     /handovers/{auto}        : append-only; role + stage gated.
+//     /payments/{auto}         : append-only; amount > 0; balanceAfter must
+//                                equal the parent invoice's new amountPaid.
+//   - /auditLogs/{auto}        : append-only; admin-read only.
+//   - /notifications/{uid}/items/{auto}
+//                              : recipient reads/marks-read; any active user
+//                                may write a notification doc.
+//
+// State-machine transitions are mirrored from @laundry/shared/status.ts.
+// Only the (from, to, role, assignment) tuples listed in validTransition()
+// are accepted; everything else is denied.
+// ============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- auth / role helpers ----------
+    function isSignedIn() { return request.auth != null; }
+    function isSelf(uid)  { return isSignedIn() && request.auth.uid == uid; }
+
+    function userExists(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid));
+    }
+    function userData(uid) {
+      return get(/databases/$(database)/documents/users/$(uid)).data;
+    }
+    function caller() { return userData(request.auth.uid); }
+
+    function isActiveUser() {
+      return isSignedIn()
+        && userExists(request.auth.uid)
+        && caller().isActive == true;
+    }
+    function hasRole(r) {
+      return isActiveUser() && caller().role == r;
+    }
+    function isAdmin()  { return hasRole('admin'); }
+    function isShop()   { return hasRole('shop'); }
+    function isPickup() { return hasRole('pickup'); }
+    function isPlant()  { return hasRole('plant'); }
+
+    // Invoice-scoped role checks. `inv` is the invoice doc data.
+    function isShopOwnerOf(inv) {
+      return isShop() && caller().shopId == inv.shopId;
+    }
+    function isAssignedPickup(inv) {
+      return isPickup()
+        && 'assignedPickupBoyUid' in inv
+        && inv.assignedPickupBoyUid == request.auth.uid;
+    }
+    function isAssignedPlant(inv) {
+      return isPlant()
+        && 'assignedPlantId' in inv
+        && caller().plantId == inv.assignedPlantId;
+    }
+
+    // user-doc structural helpers (Phase 2)
+    function validRole(r) {
+      return r in ['admin', 'shop', 'pickup', 'plant'];
+    }
+    function scopeOk(d) {
+      return (d.role != 'shop'  || ('shopId'  in d && d.shopId  is string && d.shopId  != ''))
+          && (d.role != 'plant' || ('plantId' in d && d.plantId is string && d.plantId != ''));
+    }
+
+    // ---------- public health probe ----------
+    match /system/health {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ---------- users (Phase 2) ----------
+    match /users/{uid} {
+      allow read: if isSelf(uid) || isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.uid == uid
+        && validRole(request.resource.data.role)
+        && request.resource.data.email is string
+        && request.resource.data.name  is string
+        && request.resource.data.isActive is bool
+        && request.resource.data.createdBy == request.auth.uid
+        && scopeOk(request.resource.data);
+
+      allow update: if (
+        isAdmin()
+        && validRole(request.resource.data.role)
+        && scopeOk(request.resource.data)
+      ) || (
+        isSelf(uid)
+        && request.resource.data.diff(resource.data)
+             .affectedKeys()
+             .hasOnly(['name', 'phone', 'fcmTokens', 'updatedAt'])
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- counters ----------
+    // /counters/invoice_{shopId}.value is incremented by exactly +1 inside
+    // the createInvoice transaction. Initial value is 1 on the very first
+    // invoice for that shop. Only shop role and admin can touch it.
+    // Counter id is "invoice_${shopId}" (set by the createInvoice
+    // transaction). Shop role can only touch the counter for their own
+    // shop; admin can touch any. This prevents one shop's owner from
+    // poisoning another shop's sequence.
+    function counterScopedToCaller(counterId) {
+      return isAdmin()
+        || (isShop() && counterId == 'invoice_' + caller().shopId);
+    }
+
+    match /counters/{counterId} {
+      allow read: if isActiveUser();
+
+      allow create: if counterScopedToCaller(counterId)
+        && request.resource.data.value == 1
+        && request.resource.data.keys().hasOnly(['value', 'updatedAt']);
+
+      allow update: if counterScopedToCaller(counterId)
+        && request.resource.data.value == resource.data.value + 1
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['value', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // ---------- invoices ----------
+    // Locked-on-create fields can never change after the doc exists.
+    function invoiceLockedFieldsUnchanged() {
+      return request.resource.data.invoiceId      == resource.data.invoiceId
+        && request.resource.data.invoiceNumber    == resource.data.invoiceNumber
+        && request.resource.data.shopId           == resource.data.shopId
+        && request.resource.data.shopName         == resource.data.shopName
+        && request.resource.data.customerId       == resource.data.customerId
+        && request.resource.data.customerName     == resource.data.customerName
+        && request.resource.data.customerPhone    == resource.data.customerPhone
+        && request.resource.data.items            == resource.data.items
+        && request.resource.data.totalAmount      == resource.data.totalAmount
+        && request.resource.data.commissionAmount == resource.data.commissionAmount
+        && request.resource.data.netPayable       == resource.data.netPayable
+        && request.resource.data.createdBy        == resource.data.createdBy
+        && request.resource.data.createdAt        == resource.data.createdAt;
+    }
+
+    // assignedPickupBoyUid / assignedPlantId may transition from "absent"
+    // to "set" exactly once on their respective transitions; once set, they
+    // are immutable. This prevents a pickup user from handing the order to a
+    // colluder mid-flow.
+    function pickupAssignmentOk() {
+      let oldHas = 'assignedPickupBoyUid' in resource.data;
+      let newHas = 'assignedPickupBoyUid' in request.resource.data;
+      return (
+        (!oldHas && !newHas)
+        || (!oldHas && newHas
+            && resource.data.status == 'CREATED'
+            && request.resource.data.status == 'AWAITING_PICKUP')
+        || (oldHas && newHas
+            && request.resource.data.assignedPickupBoyUid == resource.data.assignedPickupBoyUid)
+      );
+    }
+    function plantAssignmentOk() {
+      let oldHas = 'assignedPlantId' in resource.data;
+      let newHas = 'assignedPlantId' in request.resource.data;
+      return (
+        (!oldHas && !newHas)
+        || (!oldHas && newHas
+            && resource.data.status == 'RECEIVED_FROM_SHOP'
+            && request.resource.data.status == 'IN_TRANSIT_TO_PLANT')
+        || (oldHas && newHas
+            && request.resource.data.assignedPlantId == resource.data.assignedPlantId)
+      );
+    }
+
+    // (from, to, role, assignment) tuples mirror @laundry/shared/status.ts.
+    // resource.data.status is the current value; request.resource.data.status
+    // is the requested next value.
+    //
+    // Performance note: caller() and the role-derived flags are bound to
+    // `let` once at the top so the 13-branch OR below stays inside the
+    // rules engine's 1000-expression evaluation cap. Firestore caps a
+    // single function at 10 let-bindings; this stays within that.
+    function validTransition() {
+      let inv = resource.data;
+      let req = request.resource.data;
+      let u = caller();
+      let from = inv.status;
+      let to   = req.status;
+      let amAdmin     = u.isActive == true && u.role == 'admin';
+      let amShopOwner = u.isActive == true && u.role == 'shop'
+                        && u.shopId == inv.shopId;
+      let amPickup    = u.isActive == true && u.role == 'pickup'
+                        && inv.get('assignedPickupBoyUid', '') == request.auth.uid;
+      let amPlant     = u.isActive == true && u.role == 'plant'
+                        && u.get('plantId', '') != ''
+                        && inv.get('assignedPlantId', '') == u.get('plantId', '');
+      return from != to && (
+        (from == 'CREATED' && to == 'AWAITING_PICKUP'
+          && (amShopOwner || amAdmin)
+          && req.assignedPickupBoyUid is string
+          && req.assignedPickupBoyUid != ''
+        ) ||
+        (from == 'AWAITING_PICKUP' && to == 'RECEIVED_FROM_SHOP'
+          && (amPickup || amAdmin)
+        ) ||
+        (from == 'RECEIVED_FROM_SHOP' && to == 'IN_TRANSIT_TO_PLANT'
+          && (amPickup || amAdmin)
+          && req.assignedPlantId is string
+          && req.assignedPlantId != ''
+        ) ||
+        (from == 'IN_TRANSIT_TO_PLANT' && to == 'RECEIVED_AT_PLANT'
+          && (amPlant || amAdmin)
+        ) ||
+        (from == 'RECEIVED_AT_PLANT' && to == 'PROCESSING'
+          && (amPlant || amAdmin)
+        ) ||
+        (from == 'PROCESSING' && to == 'READY'
+          && (amPlant || amAdmin)
+        ) ||
+        (from == 'READY' && to == 'DISPATCHED_FROM_PLANT'
+          && (amPlant || amAdmin)
+        ) ||
+        (from == 'DISPATCHED_FROM_PLANT' && to == 'RECEIVED_FROM_PLANT'
+          && (amPickup || amAdmin)
+        ) ||
+        (from == 'RECEIVED_FROM_PLANT' && to == 'IN_TRANSIT_TO_SHOP'
+          && (amPickup || amAdmin)
+        ) ||
+        (from == 'IN_TRANSIT_TO_SHOP' && to == 'RECEIVED_AT_SHOP'
+          && (amShopOwner || amAdmin)
+        ) ||
+        (from == 'RECEIVED_AT_SHOP' && to == 'PAYMENT_SETTLED'
+          && (amShopOwner || amAdmin)
+          && req.amountPaid == req.netPayable
+          && req.paymentStatus == 'settled'
+        ) ||
+        (from == 'PAYMENT_SETTLED' && to == 'DELIVERED_TO_CUSTOMER'
+          && (amShopOwner || amAdmin)
+        ) ||
+        (from == 'DELIVERED_TO_CUSTOMER' && to == 'COMPLETED'
+          && (amShopOwner || amAdmin)
+        )
+      );
+    }
+
+    // Partial payments cycle while status stays at RECEIVED_AT_SHOP.
+    // amountPaid strictly increases; total stays under netPayable;
+    // paymentStatus must read 'partial' (transition 11 handles 'settled').
+    function partialPaymentLoop() {
+      let inv = resource.data;
+      let req = request.resource.data;
+      let u = caller();
+      let amAdmin     = u.isActive == true && u.role == 'admin';
+      let amShopOwner = u.isActive == true && u.role == 'shop'
+                        && u.shopId == inv.shopId;
+      return inv.status == 'RECEIVED_AT_SHOP'
+        && req.status == 'RECEIVED_AT_SHOP'
+        && (amShopOwner || amAdmin)
+        && req.amountPaid is number
+        && req.amountPaid > inv.amountPaid
+        && req.amountPaid < req.netPayable
+        && req.paymentStatus == 'partial';
+    }
+
+    match /invoices/{invoiceId} {
+      allow read: if isAdmin()
+        || isShopOwnerOf(resource.data)
+        || isAssignedPickup(resource.data)
+        || isAssignedPlant(resource.data);
+
+      allow create: if (isShopOwnerOf(request.resource.data) || isAdmin())
+        && request.resource.data.invoiceId == invoiceId
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.status == 'CREATED'
+        && request.resource.data.paymentStatus == 'unpaid'
+        && request.resource.data.amountPaid == 0
+        && request.resource.data.totalAmount is number
+        && request.resource.data.totalAmount >= 0
+        && request.resource.data.commissionAmount is number
+        && request.resource.data.commissionAmount >= 0
+        && request.resource.data.netPayable is number
+        && request.resource.data.netPayable >= 0
+        && request.resource.data.items is list
+        && request.resource.data.items.size() >= 1
+        && request.resource.data.shopId is string
+        && request.resource.data.shopName is string
+        && request.resource.data.invoiceNumber is string
+        && request.resource.data.customerId is string
+        && request.resource.data.customerName is string
+        && request.resource.data.customerPhone is string
+        && request.resource.data.createdAt is number;
+
+      allow update: if invoiceLockedFieldsUnchanged()
+        && pickupAssignmentOk()
+        && plantAssignmentOk()
+        && (validTransition() || partialPaymentLoop());
+
+      // Never delete invoices.
+      allow delete: if false;
+    }
+
+    // ---------- invoice subcollections ----------
+    // Reading a subcollection requires the same permission as reading the
+    // parent invoice. We re-resolve the parent here so children inherit the
+    // role gate without trusting the path alone.
+    function canReadInvoice(invoiceId) {
+      let inv = get(/databases/$(database)/documents/invoices/$(invoiceId)).data;
+      return isAdmin()
+        || isShopOwnerOf(inv)
+        || isAssignedPickup(inv)
+        || isAssignedPlant(inv);
+    }
+
+    // Status-history is written by whoever caused the transition. Append-only.
+    match /invoices/{invoiceId}/statusHistory/{auto} {
+      allow read: if canReadInvoice(invoiceId);
+      allow create: if isActiveUser()
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.byRole == caller().role
+        && request.resource.data.at is number;
+      allow update, delete: if false;
+    }
+
+    // Handovers: pickup/plant/shop creates the doc as the verifying party.
+    // Append-only.
+    match /invoices/{invoiceId}/handovers/{auto} {
+      allow read: if canReadInvoice(invoiceId);
+      allow create: if isActiveUser()
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.byRole == caller().role
+        && request.resource.data.byRole in ['shop', 'pickup', 'plant', 'admin']
+        && request.resource.data.stage in [
+             'shop_to_pickup', 'pickup_to_plant',
+             'plant_to_pickup', 'pickup_to_shop'
+           ]
+        && request.resource.data.expectedQty is int
+        && request.resource.data.expectedQty >= 0
+        && request.resource.data.receivedQty is int
+        && request.resource.data.receivedQty >= 0
+        && request.resource.data.mismatch is bool
+        && request.resource.data.at is number;
+      allow update, delete: if false;
+    }
+
+    // Payments: shop or admin only, amount > 0, balanceAfter must equal the
+    // parent invoice's new amountPaid (cross-doc check).
+    match /invoices/{invoiceId}/payments/{auto} {
+      allow read: if canReadInvoice(invoiceId);
+      // balanceAfter must match the parent's amountPaid AFTER the
+      // (in-transaction) update, so the running total recorded on the
+      // payment doc cannot lie about the new invoice balance.
+      allow create: if (isShop() || isAdmin())
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.method in ['cash']
+        && request.resource.data.balanceAfter is number
+        && request.resource.data.balanceAfter ==
+             get(/databases/$(database)/documents/invoices/$(invoiceId)).data.amountPaid
+        && request.resource.data.at is number;
+      allow update, delete: if false;
+    }
+
+    // ---------- audit logs ----------
+    // Append-only. Admin-read only. Any active user may create their own.
+    match /auditLogs/{auto} {
+      allow read: if isAdmin();
+      allow create: if isActiveUser()
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.byRole == caller().role
+        && request.resource.data.at is number;
+      allow update, delete: if false;
+    }
+
+    // ---------- notifications ----------
+    // /notifications/{recipientUid}/items/{auto} — recipient reads & marks
+    // read; any active signed-in user may create a notification for any
+    // recipient (the invoice transition writer does this in-tx for shop /
+    // pickup / plant parties).
+    match /notifications/{recipientUid}/items/{auto} {
+      allow read: if isSelf(recipientUid);
+
+      allow create: if isActiveUser()
+        && request.resource.data.at is number;
+
+      allow update: if isSelf(recipientUid)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['readAt', 'isRead']);
+
+      allow delete: if isSelf(recipientUid);
+    }
+
+    // ---------- shops ----------
+    // /shops/{shopId} is the source of truth for commission rules and shop
+    // metadata. Created/updated by admin only. Active users may read the
+    // shop they need (createInvoice transaction reads /shops/{shopId} to
+    // snapshot commission rules into the new invoice items).
+    function shopFieldsValid(d) {
+      return d.shopId is string && d.shopId != ''
+        && d.name is string && d.name != ''
+        && d.code is string && d.code.matches('^[A-Z0-9]{2,8}$')
+        && d.ownerUid is string && d.ownerUid != ''
+        && d.commissionRules is list && d.commissionRules.size() >= 1
+        && d.defaultCommissionPerUnit is number
+        && d.defaultCommissionPerUnit >= 0
+        && d.isActive is bool
+        && d.createdAt is number;
+    }
+
+    match /shops/{shopId} {
+      // Active signed-in users can read shops; the createInvoice tx needs
+      // shop reads to resolve commission rules. Public listings of shops
+      // are still gated by isActiveUser() so logged-out callers see nothing.
+      allow read: if isActiveUser();
+
+      allow create: if isAdmin()
+        && request.resource.data.shopId == shopId
+        && shopFieldsValid(request.resource.data);
+
+      allow update: if isAdmin()
+        && shopFieldsValid(request.resource.data)
+        && request.resource.data.shopId == resource.data.shopId
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if false;
+    }
+
+    // ---------- plants ----------
+    // /plants/{plantId} is the directory pickup users pick from when they
+    // assign a plant on T3 (RECEIVED_FROM_SHOP -> IN_TRANSIT_TO_PLANT).
+    function plantFieldsValid(d) {
+      return d.plantId is string && d.plantId != ''
+        && d.name is string && d.name != ''
+        && d.isActive is bool
+        && d.createdAt is number;
+    }
+
+    match /plants/{plantId} {
+      allow read: if isActiveUser();
+
+      allow create: if isAdmin()
+        && request.resource.data.plantId == plantId
+        && plantFieldsValid(request.resource.data);
+
+      allow update: if isAdmin()
+        && plantFieldsValid(request.resource.data)
+        && request.resource.data.plantId == resource.data.plantId
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      allow delete: if false;
+    }
+
+    // ---------- catch-all ----------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

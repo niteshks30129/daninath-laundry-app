@@ -1,0 +1,52 @@
+# EAS upload filter (this file overrides .gitignore on upload). The rules
+# here mirror .gitignore EXCEPT we deliberately INCLUDE google-services.json
+# so the @react-native-firebase build hook can find it.
+
+# Dependencies — EAS re-installs from lockfile
+node_modules/
+.pnpm-store/
+
+# Build outputs — regenerated on EAS
+dist/
+build/
+*.tsbuildinfo
+
+# Local secrets we never want in any artifact
+.env
+.env.local
+.env.*.local
+*.keystore
+*.p8
+*.p12
+*.key
+*.mobileprovision
+GoogleService-Info.plist
+serviceAccount.json
+serviceAccount*.json
+# (note: google-services.json is intentionally NOT excluded)
+
+# Firebase / emulator scratch
+.firebase/
+.runtimeconfig.json
+*-debug.log*
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+.emulator-data/
+
+# RN / Expo scratch — prebuild regenerates android/
+.expo/
+.expo-shared/
+web-build/
+expo-env.d.ts
+app/android/
+android/app/build/
+android/build/
+
+# Tests aren't needed for a production build
+tests/
+**/__tests__/
+
+# Misc
+.DS_Store
+*.log

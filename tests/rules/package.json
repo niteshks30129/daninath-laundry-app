@@ -1,0 +1,19 @@
+{
+  "name": "@laundry/rules-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Firestore Security Rules unit tests (Phase 2+)",
+  "scripts": {
+    "test": "firebase emulators:exec --only firestore --project=demo-laundry-rules \"jest --runInBand\"",
+    "test:noemu": "jest --runInBand"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "@types/jest": "^29.5.13",
+    "@types/node": "^20.16.0",
+    "firebase-tools": "^13.23.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.2.5",
+    "typescript": "^5.5.4"
+  }
+}
