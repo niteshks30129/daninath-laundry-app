@@ -7,6 +7,7 @@ import { VerifyPickupToPlantScreen } from "@/features/plant/VerifyPickupToPlantS
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
+import { BrandHeader } from "@/ui/BrandHeader";
 
 export type PlantStackParamList = {
   Home: undefined;
@@ -25,7 +26,7 @@ export function PlantStack() {
         name="Home"
         component={PlantHomeScreen}
         options={({ navigation }) => ({
-          title: "Daninath · Plant",
+          headerTitle: () => <BrandHeader subtitle="Plant" />,
           headerRight: () => (
             <NotificationBell
               onPress={() => navigation.navigate("Notifications")}

@@ -90,7 +90,14 @@ service cloud.firestore {
 
     // ---------- users (Phase 2) ----------
     match /users/{uid} {
-      allow read: if isSelf(uid) || isAdmin();
+      // Any active signed-in user can read any user profile. Workflow
+      // screens (Submit for pickup, Send to plant, etc.) need to list
+      // peers — e.g. shop owners pick a pickup boy by listing
+      // /users where role=pickup, which requires read on those docs.
+      // User profile fields are workflow-essential (name, email, role,
+      // scope) not personal secrets, so a broad active-user read is the
+      // pragmatic default. Self can also read when inactive.
+      allow read: if isSelf(uid) || isActiveUser();
 
       allow create: if isAdmin()
         && request.resource.data.uid == uid
@@ -364,8 +371,12 @@ service cloud.firestore {
     match /invoices/{invoiceId}/payments/{auto} {
       allow read: if canReadInvoice(invoiceId);
       // balanceAfter must match the parent's amountPaid AFTER the
-      // (in-transaction) update, so the running total recorded on the
-      // payment doc cannot lie about the new invoice balance.
+      // in-transaction update — so the running total recorded on the
+      // payment doc cannot lie about the new invoice balance. We use
+      // getAfter(), which evaluates the invoice's post-write state for
+      // this same transaction; plain get() would return the pre-tx
+      // value (0 on the very first payment) and reject every legitimate
+      // recordPayment call.
       allow create: if (isShop() || isAdmin())
         && request.resource.data.byUid == request.auth.uid
         && request.resource.data.amount is number
@@ -373,7 +384,7 @@ service cloud.firestore {
         && request.resource.data.method in ['cash']
         && request.resource.data.balanceAfter is number
         && request.resource.data.balanceAfter ==
-             get(/databases/$(database)/documents/invoices/$(invoiceId)).data.amountPaid
+             getAfter(/databases/$(database)/documents/invoices/$(invoiceId)).data.amountPaid
         && request.resource.data.at is number;
       allow update, delete: if false;
     }
@@ -413,10 +424,13 @@ service cloud.firestore {
     // shop they need (createInvoice transaction reads /shops/{shopId} to
     // snapshot commission rules into the new invoice items).
     function shopFieldsValid(d) {
+      // ownerUid is optional: a shop can be created before a shop-user
+      // exists (chicken-and-egg breaker). When present it must be a
+      // non-empty string; when absent the field is omitted from the doc.
       return d.shopId is string && d.shopId != ''
         && d.name is string && d.name != ''
         && d.code is string && d.code.matches('^[A-Z0-9]{2,8}$')
-        && d.ownerUid is string && d.ownerUid != ''
+        && (!('ownerUid' in d) || (d.ownerUid is string && d.ownerUid != ''))
         && d.commissionRules is list && d.commissionRules.size() >= 1
         && d.defaultCommissionPerUnit is number
         && d.defaultCommissionPerUnit >= 0

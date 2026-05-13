@@ -10,6 +10,7 @@ import { RecordPaymentScreen } from "@/features/shop/RecordPaymentScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
+import { BrandHeader } from "@/ui/BrandHeader";
 
 export type ShopStackParamList = {
   Home: undefined;
@@ -31,7 +32,7 @@ export function ShopStack() {
         name="Home"
         component={ShopHomeScreen}
         options={({ navigation }) => ({
-          title: "Daninath · Shop",
+          headerTitle: () => <BrandHeader subtitle="Shop" />,
           headerRight: () => (
             <NotificationBell
               onPress={() => navigation.navigate("Notifications")}

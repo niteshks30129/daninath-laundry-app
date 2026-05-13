@@ -95,7 +95,9 @@ export function CreateShopScreen() {
       name: name.trim(),
       code: code.trim().toUpperCase(),
       ...(address.trim() ? { address: address.trim() } : {}),
-      ownerUid: ownerUid.trim(),
+      // Only include ownerUid when the admin picked one. Omitted = shop
+      // created without an owner (assign later).
+      ...(ownerUid.trim() ? { ownerUid: ownerUid.trim() } : {}),
       commissionRules: cleanRules,
       defaultCommissionPerUnit: Number(defaultCommission),
       isActive: true,
@@ -119,15 +121,16 @@ export function CreateShopScreen() {
       // Document id IS the shopId so rules can compare path == data.
       await firestore().doc(`shops/${parsed.data.shopId}`).set(parsed.data);
       // Mirror the shopId onto the chosen owner's user doc so the shop user
-      // sees their shop in createInvoice. This second write fails gracefully
-      // — admin can also fix it manually if it errors.
-      try {
-        await firestore().doc(`users/${parsed.data.ownerUid}`).update({
-          shopId: parsed.data.shopId,
-          updatedAt: Date.now(),
-        });
-      } catch {
-        // ignore — surfacing this would obscure the main success
+      // sees their shop in createInvoice. Skipped when no owner was set.
+      if (parsed.data.ownerUid) {
+        try {
+          await firestore().doc(`users/${parsed.data.ownerUid}`).update({
+            shopId: parsed.data.shopId,
+            updatedAt: Date.now(),
+          });
+        } catch {
+          // ignore — surfacing this would obscure the main success
+        }
       }
       setSuccess(`Created ${parsed.data.name}`);
       setTimeout(() => nav.goBack(), 600);

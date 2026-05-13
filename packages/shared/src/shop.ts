@@ -28,7 +28,13 @@ export const ShopDocSchema = z.object({
     .trim()
     .regex(/^[A-Z0-9]{2,8}$/u, "Code must be 2-8 uppercase letters/digits"),
   address: z.string().trim().max(240).optional(),
-  ownerUid: z.string().min(1),
+  /**
+   * Owner is optional at create time — a shop can be created before any
+   * user with role=shop exists (chicken-and-egg breaker). Admin assigns
+   * the owner later via Manage shops → Edit, or by editing the chosen
+   * user's `shopId` in Manage users.
+   */
+  ownerUid: z.string().min(1).optional(),
   commissionRules: z.array(CommissionRuleSchema).min(1),
   /** fallback per-unit commission for item types not in commissionRules */
   defaultCommissionPerUnit: MoneySchema,

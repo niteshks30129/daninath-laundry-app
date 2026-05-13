@@ -8,6 +8,7 @@ import { PickPlantScreen } from "@/features/pickup/PickPlantScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
+import { BrandHeader } from "@/ui/BrandHeader";
 
 export type PickupStackParamList = {
   Home: undefined;
@@ -30,7 +31,7 @@ export function PickupStack() {
         name="Home"
         component={PickupHomeScreen}
         options={({ navigation }) => ({
-          title: "Daninath · Pickup",
+          headerTitle: () => <BrandHeader subtitle="Pickup" />,
           headerRight: () => (
             <NotificationBell
               onPress={() => navigation.navigate("Notifications")}

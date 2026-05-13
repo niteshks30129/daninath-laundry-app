@@ -1,3 +1,13 @@
+// RN Firebase v22 introduced a tree of deprecation warnings for the
+// namespaced API (`auth()`, `firestore()`, `.useEmulator(...)`, etc.).
+// They flood LogBox in dev and don't change behaviour. Silence them so
+// the dev overlay stays useful for real errors. Remove this flag once
+// the codebase migrates to the modular API (`getAuth()`, `getFirestore()`).
+// Must run before any RN Firebase import is evaluated, so it sits at the
+// very top of App.tsx (the entry that drags in everything else).
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+(globalThis as any).RNFB_SILENCE_MODULAR_DEPRECATION_WARNINGS = true;
+
 import React from "react";
 import { StatusBar } from "expo-status-bar";
 import { SafeAreaProvider } from "react-native-safe-area-context";

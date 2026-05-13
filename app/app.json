@@ -1,12 +1,13 @@
 {
   "expo": {
-    "name": "Daninath Laundry",
+    "name": "Lush-Linen",
     "slug": "daninath-laundary-app",
     "version": "0.1.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
-    "scheme": "daninath",
+    "scheme": "lushlinen",
     "newArchEnabled": false,
+    "icon": "./assets/icon.png",
     "platforms": [
       "android"
     ],

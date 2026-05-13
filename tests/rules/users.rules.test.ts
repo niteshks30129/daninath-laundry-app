@@ -53,7 +53,8 @@ async function seedAdmin(uid = "admin-1", isActive = true) {
 async function seedUser(
   uid: string,
   role: "shop" | "pickup" | "plant",
-  scope: Record<string, unknown> = {}
+  scope: Record<string, unknown> = {},
+  isActive = true
 ) {
   await env.withSecurityRulesDisabled(async (ctx) => {
     await ctx
@@ -64,7 +65,7 @@ async function seedUser(
         email: `${uid}@example.com`,
         name: uid,
         role,
-        isActive: true,
+        isActive,
         fcmTokens: [],
         createdAt: Date.now(),
         ...scope,
@@ -80,11 +81,24 @@ describe("/users/{uid}", () => {
       await assertSucceeds(ctx.firestore().doc("users/shop-1").get());
     });
 
-    test("user cannot read another user's profile", async () => {
+    test("active user can read any peer's profile (workflow needs cross-role discovery)", async () => {
+      // Shop owners list pickup boys when submitting an invoice, pickup
+      // boys list plants to pick a destination, etc. Profile fields are
+      // workflow-essential, not personal secrets — broad active-user read
+      // is the v1 policy.
       await seedUser("shop-1", "shop", { shopId: "S1" });
-      await seedUser("shop-2", "shop", { shopId: "S2" });
+      await seedUser("pickup-1", "pickup");
       const ctx = env.authenticatedContext("shop-1");
-      await assertFails(ctx.firestore().doc("users/shop-2").get());
+      await assertSucceeds(ctx.firestore().doc("users/pickup-1").get());
+    });
+
+    test("inactive user CANNOT read another user's profile", async () => {
+      // Self-read is still allowed when inactive (so the user can see the
+      // PendingScreen), but other reads require an active session.
+      await seedUser("shop-1", "shop", { shopId: "S1" }, /* isActive */ false);
+      await seedUser("pickup-1", "pickup");
+      const ctx = env.authenticatedContext("shop-1");
+      await assertFails(ctx.firestore().doc("users/pickup-1").get());
     });
 
     test("admin can read any user", async () => {

@@ -13,6 +13,7 @@ import { AdminReportsScreen } from "@/features/admin/AdminReportsScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
+import { BrandHeader } from "@/ui/BrandHeader";
 
 export type AdminStackParamList = {
   Home: undefined;
@@ -37,7 +38,7 @@ export function AdminStack() {
         name="Home"
         component={AdminHomeScreen}
         options={({ navigation }) => ({
-          title: "Daninath · Admin",
+          headerTitle: () => <BrandHeader subtitle="Admin" />,
           headerRight: () => (
             <NotificationBell
               onPress={() => navigation.navigate("Notifications")}

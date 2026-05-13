@@ -11,7 +11,8 @@
     "apk:cloud": "eas build --platform android --profile preview --non-interactive",
     "apk:local": "expo prebuild --clean --platform android && cd android && ./gradlew assembleRelease",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "echo '(app) no lint configured yet'"
+    "lint": "echo '(app) no lint configured yet'",
+    "ios": "expo run:ios"
   },
   "dependencies": {
     "@laundry/shared": "workspace:*",

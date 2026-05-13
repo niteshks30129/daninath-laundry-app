@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import {
+  Image,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -75,11 +76,20 @@ export function LoginScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
+          <Image
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            source={require("../../../assets/login-banner.png")}
+            style={styles.logo}
+            resizeMode="contain"
+          />
           <Text variant="headlineMedium" style={styles.brand}>
-            Daninath Laundry
+            Lush-Linen
           </Text>
           <Text variant="bodyMedium" style={styles.tagline}>
-            Workflow management
+            Specially designed for laundry services
+          </Text>
+          <Text variant="bodySmall" style={styles.taglineHi}>
+            समस्या आपकी, समाधान हमारा
           </Text>
         </View>
 
@@ -199,8 +209,10 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   container: { padding: 16, paddingTop: 48, gap: 24 },
   header: { alignItems: "center", gap: 4 },
-  brand: { fontWeight: "600" },
-  tagline: { opacity: 0.6 },
+  logo: { width: 220, height: 160, marginBottom: 4 },
+  brand: { fontWeight: "600", color: "#1E40AF" },
+  tagline: { opacity: 0.7 },
+  taglineHi: { opacity: 0.6, color: "#EA580C", marginTop: 2 },
   submit: { marginTop: 4 },
   note: { opacity: 0.7, textAlign: "center" },
 });

@@ -60,9 +60,23 @@ interface AppCheckModule {
 export async function initAppCheck(): Promise<void> {
   if (initialized) return;
 
+  // Probe whether the module is even installed. When absent, we silently
+  // skip — this is the expected v1 state (App Check is opt-in for the
+  // Phase 9 hardening pass, not a default). When the module IS installed
+  // but initialization throws, that's a real problem worth a warning.
+  let mod: AppCheckModule | undefined;
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require("@react-native-firebase/app-check") as AppCheckModule;
+    mod = require("@react-native-firebase/app-check") as AppCheckModule;
+  } catch {
+    if (__DEV__) {
+      // eslint-disable-next-line no-console
+      console.log("[appcheck] SDK not installed — skipped");
+    }
+    return;
+  }
+
+  try {
     const factory = mod.default;
     if (!factory) {
       throw new Error("App Check module has no default export");
@@ -89,10 +103,7 @@ export async function initAppCheck(): Promise<void> {
   } catch (e) {
     if (__DEV__) {
       // eslint-disable-next-line no-console
-      console.warn(
-        "[appcheck] SDK not installed or init failed — run `pnpm --filter @laundry/app add @react-native-firebase/app-check` and prebuild to enable",
-        e
-      );
+      console.warn("[appcheck] init failed:", e);
     }
   }
 }
