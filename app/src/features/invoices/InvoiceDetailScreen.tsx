@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ScrollView, StyleSheet, View } from "react-native";
 import {
   ActivityIndicator,
+  Button,
   Card,
   Chip,
   Divider,
@@ -10,8 +11,16 @@ import {
 import firestore, {
   FirebaseFirestoreTypes,
 } from "@react-native-firebase/firestore";
-import { InvoiceDocSchema, type InvoiceDoc } from "@laundry/shared";
+import {
+  InvoiceDocSchema,
+  LAUNDRY_SERVICE_LABELS,
+  type InvoiceDoc,
+} from "@laundry/shared";
 import { formatINR } from "@/lib/money";
+import {
+  shareInvoiceOnWhatsApp,
+  shareInvoiceGeneric,
+} from "@/lib/shareInvoice";
 import { InvoiceActions } from "@/features/invoices/InvoiceActions";
 
 interface Props {
@@ -169,25 +178,47 @@ export function InvoiceDetailScreen({
       />
 
       <Card>
-        <Card.Title title="Items" />
+        <Card.Title title="Items" subtitle="Customer copy — rates are from the rate card" />
         <Card.Content style={{ gap: 6 }}>
           {invoice.items.map((it, i) => (
             <View key={i} style={styles.itemRow}>
               <View style={{ flex: 1 }}>
                 <Text>{it.name}</Text>
                 <Text variant="bodySmall" style={styles.muted}>
-                  {it.qty} × {formatINR(it.rate)} ({it.itemType})
+                  {it.qty} × {formatINR(it.rate)}
+                  {it.service ? ` · ${LAUNDRY_SERVICE_LABELS[it.service]}` : ""}
                 </Text>
               </View>
               <Text>{formatINR(it.amount)}</Text>
             </View>
           ))}
           <Divider style={{ marginVertical: 8 }} />
-          <Row label="Total" value={formatINR(invoice.totalAmount)} />
-          <Row label="Commission" value={`− ${formatINR(invoice.commissionAmount)}`} />
-          <Row label="Net payable" value={formatINR(invoice.netPayable)} bold />
+          {/* Customer copy: commission is internal between shop and platform
+              and never appears here. The customer sees Total → Paid → Balance. */}
+          <Row label="Total" value={formatINR(invoice.totalAmount)} bold />
           <Row label="Amount paid" value={formatINR(invoice.amountPaid)} />
+          <Row
+            label="Balance due"
+            value={formatINR(Math.max(0, invoice.totalAmount - invoice.amountPaid))}
+            bold
+          />
         </Card.Content>
+        <Card.Actions>
+          <Button
+            mode="contained"
+            icon="whatsapp"
+            onPress={() => shareInvoiceOnWhatsApp(invoice)}
+          >
+            Send on WhatsApp
+          </Button>
+          <Button
+            mode="outlined"
+            icon="share-variant"
+            onPress={() => shareInvoiceGeneric(invoice)}
+          >
+            Share
+          </Button>
+        </Card.Actions>
       </Card>
 
       <Card>

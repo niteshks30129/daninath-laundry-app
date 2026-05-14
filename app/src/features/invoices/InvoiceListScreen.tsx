@@ -20,7 +20,7 @@ interface InvoiceRow {
   customerName: string;
   status: OrderStatus;
   paymentStatus: PaymentStatus;
-  netPayable: number;
+  totalAmount: number;
   amountPaid: number;
   createdAt: number;
   shopName: string;
@@ -114,7 +114,7 @@ export function InvoiceListScreen({ onCreate, onOpenDetail, emptyHint }: Props) 
                     {item.customerName}
                   </Text>
                 </View>
-                <Text variant="titleSmall">{formatINR(item.netPayable)}</Text>
+                <Text variant="titleSmall">{formatINR(item.totalAmount)}</Text>
               </View>
               <View style={styles.chips}>
                 <Chip
@@ -196,7 +196,7 @@ function toRow(
     customerName: typeof d.customerName === "string" ? d.customerName : "—",
     status: status.data,
     paymentStatus: paymentStatus.data,
-    netPayable: typeof d.netPayable === "number" ? d.netPayable : 0,
+    totalAmount: typeof d.totalAmount === "number" ? d.totalAmount : 0,
     amountPaid: typeof d.amountPaid === "number" ? d.amountPaid : 0,
     createdAt: typeof d.createdAt === "number" ? d.createdAt : 0,
     shopName: typeof d.shopName === "string" ? d.shopName : "",

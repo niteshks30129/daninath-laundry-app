@@ -25,6 +25,12 @@ export function ShopHomeScreen() {
           description: "Create a new pickup order.",
           onPress: () => nav.navigate("CreateInvoice"),
         },
+        {
+          label: "Rate card",
+          icon: "tag-multiple",
+          description: "View prices for all laundry items.",
+          onPress: () => nav.navigate("RateCard"),
+        },
       ]}
       body={
         <Card>

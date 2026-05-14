@@ -4,6 +4,7 @@ import firestore, {
 import {
   ShopDocSchema,
   resolveCommissionPerUnit,
+  resolveRateCardLine,
   type CreateInvoiceInput,
   type InvoiceDoc,
   type InvoiceItem,
@@ -72,15 +73,21 @@ export async function createInvoice(
     const year = new Date().getFullYear();
     const invoiceNumber = `${shop.code}-${year}-${String(nextSeq).padStart(6, "0")}`;
 
+    // Rate-lock: resolve name + rate from the central rate card. The
+    // client never gets to set these — "the rate I fix once, all shops
+    // follow". Any attempt to pass an unknown itemType or an unsupported
+    // service throws and aborts the whole transaction.
     const items: InvoiceItem[] = input.items.map((i) => {
+      const { rate, name } = resolveRateCardLine(i.itemType, i.service);
       const commissionPerUnit = resolveCommissionPerUnit(shop, i.itemType);
-      const amount = round2(i.qty * i.rate);
+      const amount = round2(i.qty * rate);
       const commissionAmount = round2(i.qty * commissionPerUnit);
       return {
         itemType: i.itemType,
-        name: i.name,
+        service: i.service,
+        name,
         qty: i.qty,
-        rate: i.rate,
+        rate,
         amount,
         commissionPerUnit,
         commissionAmount,

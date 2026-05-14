@@ -7,3 +7,4 @@ export * from "./invoice";
 export * from "./handover";
 export * from "./payment";
 export * from "./notification";
+export * from "./rateCard";

@@ -10,6 +10,7 @@ import { PlantsListScreen } from "@/features/admin/PlantsListScreen";
 import { CreatePlantScreen } from "@/features/admin/CreatePlantScreen";
 import { AdminInvoicesScreen } from "@/features/admin/AdminInvoicesScreen";
 import { AdminReportsScreen } from "@/features/admin/AdminReportsScreen";
+import { RateCardScreen } from "@/features/shop/RateCardScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
@@ -26,6 +27,7 @@ export type AdminStackParamList = {
   Invoices: undefined;
   InvoiceDetail: { invoiceId: string };
   Reports: undefined;
+  RateCard: undefined;
   Notifications: undefined;
 };
 
@@ -90,6 +92,11 @@ export function AdminStack() {
         name="Reports"
         component={AdminReportsScreen}
         options={{ title: "Reports" }}
+      />
+      <Stack.Screen
+        name="RateCard"
+        component={RateCardScreen}
+        options={{ title: "Rate card" }}
       />
       <Stack.Screen
         name="Notifications"

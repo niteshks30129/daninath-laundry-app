@@ -43,6 +43,12 @@ export function AdminHomeScreen() {
           description: "Create users, change roles, activate / deactivate.",
           onPress: () => nav.navigate("UsersList"),
         },
+        {
+          label: "Rate card",
+          icon: "tag-multiple",
+          description: "View the central price list for all laundry items.",
+          onPress: () => nav.navigate("RateCard"),
+        },
       ]}
       body={
         <Card>

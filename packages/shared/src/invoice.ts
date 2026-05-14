@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { OrderStatusSchema, PaymentStatusSchema } from "./status";
+import { LaundryServiceSchema } from "./rateCard";
 
 export const MoneySchema = z
   .number()
@@ -8,13 +9,18 @@ export const MoneySchema = z
   .transform((n) => Math.round(n * 100) / 100);
 
 /**
- * Line item on an invoice. `itemType` is the key used to look up the
- * shop's commission rule; it is snapshotted along with the resolved
- * `commissionPerUnit` so later shop-rule edits don't retro-affect old
- * invoices.
+ * Line item on an invoice. `itemType` is the catalog key (see rateCard.ts)
+ * used both to look up the price and to resolve the shop's commission
+ * rule; both `rate` and `commissionPerUnit` are snapshotted at creation
+ * so later edits don't retro-affect old invoices.
+ *
+ * `service` is optional on stored docs to keep older test invoices
+ * (written before rate-locking landed) parseable — new invoices always
+ * carry it.
  */
 export const InvoiceItemSchema = z.object({
   itemType: z.string().trim().min(1).max(40),
+  service: LaundryServiceSchema.optional(),
   name: z.string().trim().min(1).max(80),
   qty: z.number().int().positive().max(10_000),
   rate: MoneySchema,
@@ -28,16 +34,15 @@ export const InvoiceItemSchema = z.object({
 export type InvoiceItem = z.infer<typeof InvoiceItemSchema>;
 
 /**
- * Client payload for createInvoice. The client SHOULD NOT send commission
- * fields — Cloud Functions resolve them from the shop's live rules and
- * write the snapshot into each stored item. Included here as optional for
- * client-side preview only.
+ * Client payload for createInvoice. The client picks the catalog item
+ * (`itemType`) and the `service`; the server is the source of truth for
+ * both the display name and the price. The client MUST NOT send rate,
+ * name, or commission — those are derived/snapshotted in createInvoice.
  */
 export const CreateInvoiceItemSchema = z.object({
   itemType: z.string().trim().min(1).max(40),
-  name: z.string().trim().min(1).max(80),
+  service: LaundryServiceSchema,
   qty: z.number().int().positive().max(10_000),
-  rate: MoneySchema,
 });
 
 export const CreateInvoiceInputSchema = z.object({

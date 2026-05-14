@@ -10,13 +10,16 @@ import {
 import {
   Button,
   Card,
+  Dialog,
   HelperText,
+  Portal,
   SegmentedButtons,
+  Snackbar,
   Text,
   TextInput,
 } from "react-native-paper";
 import { z } from "zod";
-import { signIn, signUp } from "@/auth/actions";
+import { sendPasswordReset, signIn, signUp } from "@/auth/actions";
 
 const CredsSchema = z.object({
   email: z.string().trim().email("Enter a valid email"),
@@ -31,6 +34,8 @@ interface FieldErrors {
   server?: string;
 }
 
+const ResetEmailSchema = z.string().trim().email("Enter a valid email");
+
 export function LoginScreen() {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
@@ -38,6 +43,37 @@ export function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
+
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetErr, setResetErr] = useState<string | null>(null);
+  const [resetSending, setResetSending] = useState(false);
+  const [resetSuccess, setResetSuccess] = useState<string | null>(null);
+
+  const openReset = () => {
+    setResetEmail(email);
+    setResetErr(null);
+    setResetOpen(true);
+  };
+
+  const sendReset = async () => {
+    const parsed = ResetEmailSchema.safeParse(resetEmail);
+    if (!parsed.success) {
+      setResetErr(parsed.error.issues[0]?.message ?? "Invalid email");
+      return;
+    }
+    setResetErr(null);
+    setResetSending(true);
+    try {
+      await sendPasswordReset(parsed.data);
+      setResetOpen(false);
+      setResetSuccess(`Reset link sent to ${parsed.data}`);
+    } catch (e) {
+      setResetErr(friendlyAuthError(e instanceof Error ? e.message : String(e)));
+    } finally {
+      setResetSending(false);
+    }
+  };
 
   const onSubmit = async () => {
     const parsed = CredsSchema.safeParse({ email, password });
@@ -167,6 +203,18 @@ export function LoginScreen() {
               {mode === "signin" ? "Sign in" : "Create account"}
             </Button>
 
+            {mode === "signin" ? (
+              <Button
+                mode="text"
+                onPress={openReset}
+                disabled={submitting}
+                compact
+                style={styles.forgot}
+              >
+                Forgot password?
+              </Button>
+            ) : null}
+
             {mode === "signup" ? (
               <Text variant="bodySmall" style={styles.note}>
                 After sign-up your account is inactive until an admin assigns
@@ -176,6 +224,57 @@ export function LoginScreen() {
           </Card.Content>
         </Card>
       </ScrollView>
+
+      <Portal>
+        <Dialog
+          visible={resetOpen}
+          onDismiss={() => (resetSending ? undefined : setResetOpen(false))}
+        >
+          <Dialog.Title>Reset password</Dialog.Title>
+          <Dialog.Content style={{ gap: 8 }}>
+            <Text variant="bodySmall" style={styles.note}>
+              We'll email you a link to set a new password.
+            </Text>
+            <TextInput
+              label="Email"
+              value={resetEmail}
+              onChangeText={setResetEmail}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              mode="outlined"
+              disabled={resetSending}
+              error={!!resetErr}
+            />
+            {resetErr ? (
+              <HelperText type="error" visible>
+                {resetErr}
+              </HelperText>
+            ) : null}
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setResetOpen(false)} disabled={resetSending}>
+              Cancel
+            </Button>
+            <Button
+              mode="contained"
+              onPress={sendReset}
+              loading={resetSending}
+              disabled={resetSending}
+            >
+              Send link
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+
+      <Snackbar
+        visible={!!resetSuccess}
+        onDismiss={() => setResetSuccess(null)}
+        duration={3500}
+      >
+        {resetSuccess ?? ""}
+      </Snackbar>
     </KeyboardAvoidingView>
   );
 }
@@ -214,5 +313,6 @@ const styles = StyleSheet.create({
   tagline: { opacity: 0.7 },
   taglineHi: { opacity: 0.6, color: "#EA580C", marginTop: 2 },
   submit: { marginTop: 4 },
+  forgot: { alignSelf: "center" },
   note: { opacity: 0.7, textAlign: "center" },
 });

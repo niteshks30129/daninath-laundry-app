@@ -255,7 +255,7 @@ service cloud.firestore {
         ) ||
         (from == 'RECEIVED_AT_SHOP' && to == 'PAYMENT_SETTLED'
           && (amShopOwner || amAdmin)
-          && req.amountPaid == req.netPayable
+          && req.amountPaid == req.totalAmount
           && req.paymentStatus == 'settled'
         ) ||
         (from == 'PAYMENT_SETTLED' && to == 'DELIVERED_TO_CUSTOMER'
@@ -268,8 +268,11 @@ service cloud.firestore {
     }
 
     // Partial payments cycle while status stays at RECEIVED_AT_SHOP.
-    // amountPaid strictly increases; total stays under netPayable;
-    // paymentStatus must read 'partial' (transition 11 handles 'settled').
+    // amountPaid strictly increases; total stays under the customer-
+    // facing totalAmount (commission is settled out-of-band between
+    // shop and platform and never reduces what the customer pays);
+    // paymentStatus must read 'partial' (the settled transition above
+    // handles the closing call).
     function partialPaymentLoop() {
       let inv = resource.data;
       let req = request.resource.data;
@@ -282,7 +285,7 @@ service cloud.firestore {
         && (amShopOwner || amAdmin)
         && req.amountPaid is number
         && req.amountPaid > inv.amountPaid
-        && req.amountPaid < req.netPayable
+        && req.amountPaid < req.totalAmount
         && req.paymentStatus == 'partial';
     }
 

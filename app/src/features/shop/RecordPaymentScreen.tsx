@@ -97,8 +97,11 @@ export function RecordPaymentScreen() {
     return unsub;
   }, [params.invoiceId]);
 
+  // Customer-facing balance: payments are tracked against the gross
+  // totalAmount (rate-card price × qty). Platform commission is settled
+  // separately between shop and platform — it never reduces the bill.
   const remaining = useMemo(
-    () => (invoice ? round2(invoice.netPayable - invoice.amountPaid) : 0),
+    () => (invoice ? round2(invoice.totalAmount - invoice.amountPaid) : 0),
     [invoice]
   );
 
@@ -180,7 +183,7 @@ export function RecordPaymentScreen() {
           <Card.Title title="Record payment" subtitle={invoice.invoiceNumber} />
           <Card.Content style={{ gap: 6 }}>
             <Row label="Customer" value={invoice.customerName} />
-            <Row label="Net payable" value={formatINR(invoice.netPayable)} />
+            <Row label="Total" value={formatINR(invoice.totalAmount)} />
             <Row label="Amount paid" value={formatINR(invoice.amountPaid)} />
             <Row label="Remaining" value={formatINR(remaining)} bold />
             <View style={{ marginTop: 6 }}>

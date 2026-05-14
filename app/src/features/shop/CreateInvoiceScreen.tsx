@@ -10,20 +10,31 @@ import {
   ActivityIndicator,
   Button,
   Card,
+  Chip,
   Divider,
   HelperText,
   IconButton,
+  Modal,
+  Portal,
+  Searchbar,
   Snackbar,
   Text,
   TextInput,
+  TouchableRipple,
 } from "react-native-paper";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import firestore from "@react-native-firebase/firestore";
-import { z } from "zod";
 import {
   CreateInvoiceInputSchema,
+  LAUNDRY_SERVICE_LABELS,
+  RATE_CARD,
+  RATE_CARD_CATEGORIES,
   ShopDocSchema,
+  findRateCardItem,
+  type LaundryService,
+  type RateCardCategory,
+  type RateCardItem,
   type ShopDoc,
 } from "@laundry/shared";
 import { useSession } from "@/store/session";
@@ -34,13 +45,27 @@ import type { ShopStackParamList } from "@/navigation/ShopStack";
 type Nav = NativeStackNavigationProp<ShopStackParamList, "CreateInvoice">;
 
 interface DraftItem {
+  /** catalog key from rateCard.ts; "" until the owner picks one */
   itemType: string;
-  name: string;
+  /** chosen service; null until owner picks one (or the catalog row only offers one service) */
+  service: LaundryService | null;
+  /** raw qty string for the TextInput */
   qty: string;
-  rate: string;
 }
 
-const emptyItem = (): DraftItem => ({ itemType: "", name: "", qty: "", rate: "" });
+const emptyItem = (): DraftItem => ({ itemType: "", service: null, qty: "" });
+
+const SERVICE_ORDER: ReadonlyArray<LaundryService> = [
+  "ironingOnly",
+  "washingIroning",
+  "dryCleaning",
+];
+
+const SERVICE_SHORT: Record<LaundryService, string> = {
+  ironingOnly: "Iron",
+  washingIroning: "Wash + Iron",
+  dryCleaning: "Dry Clean",
+};
 
 export function CreateInvoiceScreen() {
   const nav = useNavigation<Nav>();
@@ -54,6 +79,8 @@ export function CreateInvoiceScreen() {
   const [customerAddress, setCustomerAddress] = useState("");
   const [specialNotes, setSpecialNotes] = useState("");
   const [items, setItems] = useState<DraftItem[]>([emptyItem()]);
+
+  const [pickerOpenFor, setPickerOpenFor] = useState<number | null>(null);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -88,38 +115,56 @@ export function CreateInvoiceScreen() {
     return unsub;
   }, [profile?.shopId]);
 
+  /**
+   * Validated, server-ready item list. Drops drafts that aren't fully
+   * filled in (no catalog row, no service, qty missing).
+   */
   const numericItems = useMemo(
     () =>
       items
         .map((i) => ({
-          itemType: i.itemType.trim(),
-          name: i.name.trim(),
+          itemType: i.itemType,
+          service: i.service,
           qty: Number(i.qty),
-          rate: Number(i.rate),
         }))
         .filter(
-          (i) =>
+          (i): i is { itemType: string; service: LaundryService; qty: number } =>
             i.itemType !== "" &&
-            i.name !== "" &&
+            i.service !== null &&
             Number.isFinite(i.qty) &&
-            i.qty > 0 &&
-            Number.isFinite(i.rate) &&
-            i.rate >= 0
+            i.qty > 0
         ),
     [items]
   );
 
   const preview = useMemo(() => {
     if (!shop || numericItems.length === 0) return null;
-    return previewInvoice(shop, numericItems);
+    try {
+      return previewInvoice(shop, numericItems);
+    } catch {
+      return null;
+    }
   }, [shop, numericItems]);
 
-  const updateItem = (idx: number, patch: Partial<DraftItem>) => {
+  const updateItem = (idx: number, patch: Partial<DraftItem>) =>
     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
-  };
+
   const addRow = () => setItems((prev) => [...prev, emptyItem()]);
+
   const removeRow = (idx: number) =>
-    setItems((prev) => prev.length === 1 ? prev : prev.filter((_, i) => i !== idx));
+    setItems((prev) => (prev.length === 1 ? prev : prev.filter((_, i) => i !== idx)));
+
+  /**
+   * When the owner picks a catalog row, default the service to whichever
+   * one the row offers (cheapest first by SERVICE_ORDER) so a single tap
+   * is enough for items that only have one service.
+   */
+  const pickCatalogRow = (rowIdx: number, item: RateCardItem) => {
+    const firstOffered =
+      SERVICE_ORDER.find((s) => item[s] != null) ?? null;
+    updateItem(rowIdx, { itemType: item.itemType, service: firstOffered });
+    setPickerOpenFor(null);
+  };
 
   const onSubmit = async () => {
     if (!profile || !shop) return;
@@ -234,66 +279,92 @@ export function CreateInvoiceScreen() {
         </Card>
 
         <Card>
-          <Card.Title title="Line items" />
+          <Card.Title
+            title="Items"
+            subtitle="Pick from the rate card. Rates are fixed."
+          />
           <Card.Content style={{ gap: 12 }}>
-            {items.map((it, idx) => (
-              <View key={idx} style={styles.itemBlock}>
-                <View style={styles.itemHeader}>
-                  <Text variant="labelLarge">Item {idx + 1}</Text>
-                  <IconButton
-                    icon="delete-outline"
-                    size={20}
-                    disabled={items.length === 1 || submitting}
-                    onPress={() => removeRow(idx)}
-                  />
-                </View>
-                <TextInput
-                  label="Item type (e.g. shirt, pants)"
-                  value={it.itemType}
-                  onChangeText={(v) => updateItem(idx, { itemType: v })}
-                  autoCapitalize="none"
-                  mode="outlined"
-                  dense
-                  disabled={submitting}
-                />
-                <TextInput
-                  label="Display name"
-                  value={it.name}
-                  onChangeText={(v) => updateItem(idx, { name: v })}
-                  mode="outlined"
-                  dense
-                  disabled={submitting}
-                />
-                <View style={styles.row}>
-                  <TextInput
-                    label="Qty"
-                    value={it.qty}
-                    onChangeText={(v) => updateItem(idx, { qty: v.replace(/[^0-9]/g, "") })}
-                    keyboardType="number-pad"
-                    style={styles.flex1}
-                    mode="outlined"
-                    dense
+            {items.map((it, idx) => {
+              const catalog = it.itemType ? findRateCardItem(it.itemType) : undefined;
+              const rate =
+                catalog && it.service ? catalog[it.service] ?? null : null;
+              const qtyNum = Number(it.qty);
+              const lineAmount =
+                rate != null && Number.isFinite(qtyNum) && qtyNum > 0
+                  ? rate * qtyNum
+                  : null;
+              return (
+                <View key={idx} style={styles.itemBlock}>
+                  <View style={styles.itemHeader}>
+                    <Text variant="labelLarge">Item {idx + 1}</Text>
+                    <IconButton
+                      icon="delete-outline"
+                      size={20}
+                      disabled={items.length === 1 || submitting}
+                      onPress={() => removeRow(idx)}
+                    />
+                  </View>
+                  <Button
+                    mode={catalog ? "outlined" : "contained-tonal"}
+                    icon="tag-outline"
+                    onPress={() => setPickerOpenFor(idx)}
                     disabled={submitting}
-                  />
-                  <TextInput
-                    label="Rate"
-                    value={it.rate}
-                    onChangeText={(v) => updateItem(idx, { rate: v.replace(/[^0-9.]/g, "") })}
-                    keyboardType="decimal-pad"
-                    style={styles.flex1}
-                    mode="outlined"
-                    dense
-                    disabled={submitting}
-                  />
+                    contentStyle={styles.pickButtonContent}
+                  >
+                    {catalog
+                      ? `${catalog.name} · ${catalog.unit}`
+                      : "Pick item from rate card"}
+                  </Button>
+                  {catalog ? (
+                    <View style={styles.chips}>
+                      {SERVICE_ORDER.map((s) => {
+                        const offered = catalog[s] != null;
+                        return (
+                          <Chip
+                            key={s}
+                            compact
+                            selected={it.service === s}
+                            disabled={!offered || submitting}
+                            onPress={() => updateItem(idx, { service: s })}
+                          >
+                            {SERVICE_SHORT[s]}
+                            {offered ? ` · ${formatINR(catalog[s] as number)}` : ""}
+                          </Chip>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+                  <View style={styles.row}>
+                    <TextInput
+                      label="Qty"
+                      value={it.qty}
+                      onChangeText={(v) =>
+                        updateItem(idx, { qty: v.replace(/[^0-9]/g, "") })
+                      }
+                      keyboardType="number-pad"
+                      style={styles.flex1}
+                      mode="outlined"
+                      dense
+                      disabled={submitting || !catalog}
+                    />
+                    <View style={[styles.flex1, styles.ratePill]}>
+                      <Text variant="labelSmall" style={styles.muted}>
+                        Rate
+                      </Text>
+                      <Text variant="titleSmall">
+                        {rate != null ? formatINR(rate) : "—"}
+                      </Text>
+                    </View>
+                  </View>
+                  {lineAmount != null ? (
+                    <Text variant="bodySmall" style={styles.muted}>
+                      Line total: {formatINR(lineAmount)}
+                    </Text>
+                  ) : null}
                 </View>
-              </View>
-            ))}
-            <Button
-              icon="plus"
-              mode="outlined"
-              onPress={addRow}
-              disabled={submitting}
-            >
+              );
+            })}
+            <Button icon="plus" mode="outlined" onPress={addRow} disabled={submitting}>
               Add item
             </Button>
             {errors.items ? (
@@ -309,15 +380,18 @@ export function CreateInvoiceScreen() {
               {preview.lines.map((l, i) => (
                 <View key={i} style={styles.totalRow}>
                   <Text style={{ flex: 1 }}>
-                    {l.qty} × {l.itemType} @ {formatINR(l.rate)}
+                    {l.qty} × {l.name} @ {formatINR(l.rate)}
                   </Text>
                   <Text>{formatINR(l.amount)}</Text>
                 </View>
               ))}
               <Divider style={{ marginVertical: 8 }} />
-              <Row label="Total" value={formatINR(preview.totalAmount)} />
-              <Row label="Commission" value={`− ${formatINR(preview.commissionAmount)}`} />
-              <Row label="Net payable" value={formatINR(preview.netPayable)} bold />
+              {/* Customer pays totalAmount (the rate-card price × qty).
+                  Commission + Net to shop are internal accounting and
+                  never appear in the customer copy. */}
+              <Row label="Total (customer pays)" value={formatINR(preview.totalAmount)} bold />
+              <Row label="Commission (internal)" value={`− ${formatINR(preview.commissionAmount)}`} />
+              <Row label="Net to shop" value={formatINR(preview.netPayable)} />
             </Card.Content>
           </Card>
         ) : null}
@@ -358,9 +432,114 @@ export function CreateInvoiceScreen() {
       >
         {success ?? ""}
       </Snackbar>
+
+      <CatalogPickerModal
+        open={pickerOpenFor !== null}
+        onDismiss={() => setPickerOpenFor(null)}
+        onPick={(item) => pickerOpenFor !== null && pickCatalogRow(pickerOpenFor, item)}
+      />
     </KeyboardAvoidingView>
   );
 }
+
+/* -------------------------------------------------------------------------- */
+/* Catalog picker                                                              */
+/* -------------------------------------------------------------------------- */
+
+interface PickerProps {
+  open: boolean;
+  onDismiss: () => void;
+  onPick: (item: RateCardItem) => void;
+}
+
+function CatalogPickerModal({ open, onDismiss, onPick }: PickerProps) {
+  const [filter, setFilter] = useState<RateCardCategory | "All">("All");
+  const [query, setQuery] = useState("");
+
+  const filters: ReadonlyArray<RateCardCategory | "All"> = useMemo(
+    () => ["All", ...RATE_CARD_CATEGORIES],
+    []
+  );
+
+  const rows = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return RATE_CARD.filter(
+      (it) =>
+        (filter === "All" || it.category === filter) &&
+        (needle === "" || it.name.toLowerCase().includes(needle))
+    );
+  }, [filter, query]);
+
+  return (
+    <Portal>
+      <Modal
+        visible={open}
+        onDismiss={onDismiss}
+        contentContainerStyle={styles.modal}
+      >
+        <Text variant="titleMedium" style={{ marginBottom: 8 }}>
+          Pick item
+        </Text>
+        <Searchbar
+          placeholder="Search item"
+          value={query}
+          onChangeText={setQuery}
+          style={{ marginBottom: 8 }}
+        />
+        <View style={styles.chips}>
+          {filters.map((f) => (
+            <Chip
+              key={f}
+              compact
+              selected={filter === f}
+              onPress={() => setFilter(f)}
+            >
+              {f}
+            </Chip>
+          ))}
+        </View>
+        <ScrollView style={styles.pickerScroll} keyboardShouldPersistTaps="handled">
+          {rows.length === 0 ? (
+            <Text style={{ marginTop: 16 }}>No items match.</Text>
+          ) : (
+            rows.map((it) => (
+              // TouchableRipple keeps the ripple feedback while letting us
+              // render arbitrary children. react-native-paper's Button does
+              // not support multiline content — it stringifies children and
+              // we'd just see "..." as truncated labels.
+              <TouchableRipple
+                key={it.itemType}
+                onPress={() => onPick(it)}
+                style={styles.pickRow}
+              >
+                <View style={styles.pickRowInner}>
+                  <Text variant="bodyMedium">{it.name}</Text>
+                  <Text variant="bodySmall" style={styles.muted}>
+                    {it.category} · {it.unit} ·{" "}
+                    {SERVICE_ORDER
+                      .filter((s) => it[s] != null)
+                      .map((s) => `${SERVICE_SHORT[s]} ${formatINR(it[s] as number)}`)
+                      .join(" / ")}
+                  </Text>
+                </View>
+              </TouchableRipple>
+            ))
+          )}
+        </ScrollView>
+        <Button mode="text" onPress={onDismiss} style={{ marginTop: 8 }}>
+          Cancel
+        </Button>
+        <Text variant="bodySmall" style={[styles.muted, { marginTop: 4 }]}>
+          {LAUNDRY_SERVICE_LABELS.ironingOnly} ·{" "}
+          {LAUNDRY_SERVICE_LABELS.washingIroning} ·{" "}
+          {LAUNDRY_SERVICE_LABELS.dryCleaning}
+        </Text>
+      </Modal>
+    </Portal>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
 
 function Row({ label, value, bold }: { label: string; value: string; bold?: boolean }) {
   return (
@@ -378,6 +557,27 @@ const styles = StyleSheet.create({
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 16 },
   itemBlock: { gap: 8 },
   itemHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  row: { flexDirection: "row", gap: 8 },
+  row: { flexDirection: "row", gap: 8, alignItems: "center" },
   totalRow: { flexDirection: "row", justifyContent: "space-between" },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  ratePill: {
+    borderWidth: 1,
+    borderRadius: 6,
+    borderColor: "rgba(0,0,0,0.2)",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    justifyContent: "center",
+  },
+  pickButtonContent: { justifyContent: "flex-start" },
+  modal: {
+    margin: 16,
+    padding: 16,
+    backgroundColor: "white",
+    borderRadius: 12,
+    maxHeight: "85%",
+  },
+  pickerScroll: { marginTop: 8, maxHeight: 360 },
+  pickRow: { paddingVertical: 10, paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "rgba(0,0,0,0.08)" },
+  pickRowInner: { gap: 2 },
+  muted: { opacity: 0.65 },
 });

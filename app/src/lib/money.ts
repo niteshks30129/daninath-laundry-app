@@ -1,5 +1,5 @@
-import type { ShopDoc } from "@laundry/shared";
-import { resolveCommissionPerUnit } from "@laundry/shared";
+import type { LaundryService, ShopDoc } from "@laundry/shared";
+import { resolveCommissionPerUnit, resolveRateCardLine } from "@laundry/shared";
 
 /**
  * Monetary helpers. Kept in one place so we can swap to a proper money
@@ -17,6 +17,8 @@ export const formatINR = (n: number): string =>
 
 export interface LinePreview {
   itemType: string;
+  service: LaundryService;
+  name: string;
   qty: number;
   rate: number;
   amount: number;
@@ -27,20 +29,24 @@ export interface LinePreview {
 /**
  * Client-side preview of invoice totals. The server does the authoritative
  * calculation again inside createInvoice; this is purely for UI feedback
- * while the shop owner fills out the form.
+ * while the shop owner fills out the form. Rates are looked up from the
+ * shared rate card — the client never invents them.
  */
 export function previewInvoice(
   shop: ShopDoc,
-  items: ReadonlyArray<{ itemType: string; qty: number; rate: number }>
+  items: ReadonlyArray<{ itemType: string; service: LaundryService; qty: number }>
 ): { lines: LinePreview[]; totalAmount: number; commissionAmount: number; netPayable: number } {
   const lines = items.map((i) => {
+    const { rate, name } = resolveRateCardLine(i.itemType, i.service);
     const commissionPerUnit = resolveCommissionPerUnit(shop, i.itemType);
-    const amount = round2(i.qty * i.rate);
+    const amount = round2(i.qty * rate);
     const commissionAmount = round2(i.qty * commissionPerUnit);
     return {
       itemType: i.itemType,
+      service: i.service,
+      name,
       qty: i.qty,
-      rate: i.rate,
+      rate,
       amount,
       commissionPerUnit,
       commissionAmount,

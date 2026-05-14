@@ -10,10 +10,15 @@ import type { TransitionCaller } from "@/lib/invoiceTransitions";
 /**
  * Records a payment against an invoice. Partial payments are allowed:
  *   - amountPaid strictly increases
- *   - newAmountPaid must stay <= netPayable
+ *   - newAmountPaid must stay <= totalAmount (the customer-facing bill)
  *   - paymentStatus becomes 'partial' until the call that closes the
  *     balance, at which point paymentStatus -> 'settled' and the order
  *     status flips RECEIVED_AT_SHOP -> PAYMENT_SETTLED.
+ *
+ * Note: the customer always pays the gross totalAmount (rate-card price ×
+ * qty). Platform commission is settled out-of-band between shop and
+ * platform and never affects what the customer hands over. We deliberately
+ * track payments against `totalAmount`, not `netPayable`.
  *
  * Side effects (all atomic, inside one Firestore transaction):
  *   1. invoice update (amountPaid, paymentStatus, optionally status)
@@ -82,15 +87,15 @@ export async function recordPayment(
     }
 
     const newAmountPaid = round2(inv.amountPaid + args.amount);
-    if (newAmountPaid > inv.netPayable) {
+    if (newAmountPaid > inv.totalAmount) {
       throw new PaymentExceedsBalanceError(
         args.invoiceId,
-        round2(inv.netPayable - inv.amountPaid),
+        round2(inv.totalAmount - inv.amountPaid),
         args.amount
       );
     }
 
-    const closed = newAmountPaid === inv.netPayable;
+    const closed = newAmountPaid === inv.totalAmount;
     const newPaymentStatus: "partial" | "settled" = closed
       ? "settled"
       : "partial";

@@ -4,6 +4,7 @@ import { useNavigation, type NavigationProp } from "@react-navigation/native";
 import { ShopHomeScreen } from "@/features/shop/ShopHomeScreen";
 import { ShopInvoicesScreen } from "@/features/shop/ShopInvoicesScreen";
 import { CreateInvoiceScreen } from "@/features/shop/CreateInvoiceScreen";
+import { RateCardScreen } from "@/features/shop/RateCardScreen";
 import { SubmitForPickupScreen } from "@/features/shop/SubmitForPickupScreen";
 import { VerifyPickupToShopScreen } from "@/features/shop/VerifyPickupToShopScreen";
 import { RecordPaymentScreen } from "@/features/shop/RecordPaymentScreen";
@@ -16,6 +17,7 @@ export type ShopStackParamList = {
   Home: undefined;
   Invoices: undefined;
   CreateInvoice: undefined;
+  RateCard: undefined;
   SubmitForPickup: { invoiceId: string };
   VerifyPickupToShop: { invoiceId: string };
   RecordPayment: { invoiceId: string };
@@ -49,6 +51,11 @@ export function ShopStack() {
         name="CreateInvoice"
         component={CreateInvoiceScreen}
         options={{ title: "New invoice" }}
+      />
+      <Stack.Screen
+        name="RateCard"
+        component={RateCardScreen}
+        options={{ title: "Rate card" }}
       />
       <Stack.Screen
         name="SubmitForPickup"

@@ -2,10 +2,13 @@ import React, { useEffect, useState } from "react";
 import { FlatList, RefreshControl, StyleSheet, View } from "react-native";
 import {
   ActivityIndicator,
+  Button,
   Card,
   Chip,
+  Dialog,
   FAB,
   IconButton,
+  Portal,
   Snackbar,
   Text,
 } from "react-native-paper";
@@ -15,6 +18,7 @@ import firestore, {
   FirebaseFirestoreTypes,
 } from "@react-native-firebase/firestore";
 import { Role, RoleSchema } from "@laundry/shared";
+import { sendPasswordReset } from "@/auth/actions";
 import type { AdminStackParamList } from "@/navigation/AdminStack";
 
 interface UserRow {
@@ -43,6 +47,8 @@ export function UsersListScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [snack, setSnack] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
+  const [resetSending, setResetSending] = useState(false);
 
   useEffect(() => {
     const unsub = firestore()
@@ -73,6 +79,20 @@ export function UsersListScreen() {
       setSnack(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
+    }
+  };
+
+  const confirmReset = async () => {
+    if (!resetTarget) return;
+    setResetSending(true);
+    try {
+      await sendPasswordReset(resetTarget.email);
+      setSnack(`Reset link sent to ${resetTarget.email}`);
+      setResetTarget(null);
+    } catch (e) {
+      setSnack(e instanceof Error ? e.message : String(e));
+    } finally {
+      setResetSending(false);
     }
   };
 
@@ -110,6 +130,11 @@ export function UsersListScreen() {
                     {item.email}
                   </Text>
                 </View>
+                <IconButton
+                  icon="lock-reset"
+                  onPress={() => setResetTarget(item)}
+                  accessibilityLabel={`Send password reset email to ${item.name}`}
+                />
                 <IconButton
                   icon={item.isActive ? "account-cancel" : "account-check"}
                   loading={busy === item.uid}
@@ -154,10 +179,40 @@ export function UsersListScreen() {
         onPress={() => nav.navigate("CreateUser")}
         label="New user"
       />
+      <Portal>
+        <Dialog
+          visible={!!resetTarget}
+          onDismiss={() => (resetSending ? undefined : setResetTarget(null))}
+        >
+          <Dialog.Title>Send password reset email?</Dialog.Title>
+          <Dialog.Content>
+            <Text>
+              An email with a link to choose a new password will be sent to{" "}
+              <Text style={{ fontWeight: "700" }}>
+                {resetTarget?.email}
+              </Text>
+              . You will not see or set the new password.
+            </Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setResetTarget(null)} disabled={resetSending}>
+              Cancel
+            </Button>
+            <Button
+              mode="contained"
+              onPress={confirmReset}
+              loading={resetSending}
+              disabled={resetSending}
+            >
+              Send link
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
       <Snackbar
         visible={!!snack}
         onDismiss={() => setSnack(null)}
-        duration={2500}
+        duration={3500}
       >
         {snack ?? ""}
       </Snackbar>
