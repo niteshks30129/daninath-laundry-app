@@ -88,6 +88,46 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // ---------- org profile (Module 4 — GST identity) ----------
+    // /orgProfile/main — single doc holding the platform's GST identity
+    // (legal name, address, GSTIN, state code, default HSN). Used as the
+    // "Seller / From" party on every GST tax invoice. Admin-editable.
+    // Any active user reads it because createInvoice's tx looks it up,
+    // and CreateInvoiceScreen's GST preview needs it.
+    match /orgProfile/{docId} {
+      allow read: if isActiveUser();
+      allow create, update: if isAdmin()
+        && request.resource.data.legalName is string
+        && request.resource.data.legalName.size() > 0
+        && request.resource.data.gstin is string
+        && request.resource.data.gstin.size() == 15
+        && request.resource.data.stateCode is string
+        && request.resource.data.stateCode.matches('^[0-9]{2}$')
+        && request.resource.data.hsnDefault is string
+        && request.resource.data.address is string
+        && request.resource.data.updatedAt is number
+        // promoMessage is optional; if present it must be a short string.
+        // Same cap as the Zod schema (280 chars) so client + rules agree.
+        && (!('promoMessage' in request.resource.data.keys())
+            || (request.resource.data.promoMessage is string
+                && request.resource.data.promoMessage.size() <= 280));
+      allow delete: if false;
+    }
+
+    // ---------- rate card (admin-editable catalog) ----------
+    // /system/rateCard holds the full price catalog as a single doc. Any
+    // active user reads it (CreateInvoiceScreen needs the catalog to render
+    // pickers; createInvoice tx reads it to snapshot prices). Only admin
+    // can write — the catalog is the source of truth for invoice rates.
+    match /system/rateCard {
+      allow read: if isActiveUser();
+      allow create, update: if isAdmin()
+        && request.resource.data.items is list
+        && request.resource.data.items.size() >= 1
+        && request.resource.data.updatedAt is number;
+      allow delete: if false;
+    }
+
     // ---------- users (Phase 2) ----------
     match /users/{uid} {
       // Any active signed-in user can read any user profile. Workflow
@@ -392,6 +432,205 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ---------- expenses (Phase 13 — back-office) ----------
+    // /expenses/{auto} — admin-only ledger of platform / shop / plant
+    // operating expenses. Append-only; the audit log carries who recorded
+    // each entry. Plant-manager / shop-owner access broadens in a later
+    // phase once the EmployeeDoc workflow lands.
+    match /expenses/{auto} {
+      function validScope() {
+        let d = request.resource.data;
+        return (d.scope == 'platform')
+            || (d.scope == 'shop'  && 'shopId'  in d && d.shopId  is string && d.shopId.size()  > 0)
+            || (d.scope == 'plant' && 'plantId' in d && d.plantId is string && d.plantId.size() > 0);
+      }
+      function validCategory() {
+        return request.resource.data.category in
+          ['rent','utilities','fuel','supplies','salary','misc','other'];
+      }
+      function validMethod() {
+        return !('method' in request.resource.data)
+          || request.resource.data.method in ['cash','bank'];
+      }
+
+      allow read: if isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.paidAt is number
+        && request.resource.data.createdAt is number
+        && validScope()
+        && validCategory()
+        && validMethod();
+
+      allow update, delete: if false;
+    }
+
+    // ---------- employees (Phase 13 — salary tracking) ----------
+    // /employees/{employeeId} — HR record. Plant managers (any plant-role
+    // user assigned to the same plant) manage their plant's roster;
+    // admin can manage all. Pickup boys salaried by their plant per
+    // BLUEPRINT_v2 §24.3, so `plantId` is the canonical scope.
+    match /employees/{employeeId} {
+      function isManagerOfPlant(plantId) {
+        return isPlant() && caller().plantId == plantId;
+      }
+      function validEmployeeRole(r) {
+        return r in [
+          'pickup','plant_manager','plant_supervisor','plant_delivery',
+          'plant_ironing','plant_washing','plant_other',
+          'shop_staff','admin_staff'
+        ];
+      }
+
+      allow read: if isAdmin()
+        || (isSignedIn() && 'linkedUid' in resource.data
+            && resource.data.linkedUid == request.auth.uid)
+        || ('plantId' in resource.data && isManagerOfPlant(resource.data.plantId));
+
+      allow create: if (
+          isAdmin()
+          || ('plantId' in request.resource.data
+              && isManagerOfPlant(request.resource.data.plantId))
+        )
+        && request.resource.data.employeeId == employeeId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && validEmployeeRole(request.resource.data.role)
+        && request.resource.data.baseSalary is number
+        && request.resource.data.baseSalary >= 0
+        && request.resource.data.isActive is bool
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is number;
+
+      allow update: if (
+          isAdmin()
+          || ('plantId' in resource.data && isManagerOfPlant(resource.data.plantId))
+        )
+        // plantId, role, and createdBy are immutable post-creation.
+        && request.resource.data.plantId == resource.data.plantId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.createdBy == resource.data.createdBy;
+
+      // Soft-delete only (toggle isActive). Hard delete admin-only.
+      allow delete: if isAdmin();
+    }
+
+    // ---------- attendance (BLUEPRINT_v2 §26) ----------
+    // /employees/{id}/attendance/{YYYY-MM-DD} — one doc per employee per day.
+    // Doc id MUST equal the date string (so each date can only be marked once
+    // per employee). Marking:
+    //   - admin: any employee, any status, any date
+    //   - plant manager of employee's plant: any status, any date
+    //   - self (linkedUid): only "present" or "half-day", and only for today
+    //                       (UI date — we don't trust the wall clock here
+    //                        beyond preventing back-dated self check-ins).
+    // Reading mirrors the salaryPayments rule (manager + admin + self).
+    match /employees/{employeeId}/attendance/{date} {
+      function parentEmployeeForAttendance() {
+        return get(/databases/$(database)/documents/employees/$(employeeId)).data;
+      }
+      function canManageAttendance() {
+        let emp = parentEmployeeForAttendance();
+        return isAdmin()
+          || ('plantId' in emp && isPlant() && caller().plantId == emp.plantId);
+      }
+      function isLinkedSelf() {
+        let emp = parentEmployeeForAttendance();
+        return isSignedIn()
+          && 'linkedUid' in emp
+          && emp.linkedUid == request.auth.uid;
+      }
+      function validAttendanceStatus(s) {
+        return s in ['present', 'absent', 'half-day', 'leave'];
+      }
+
+      allow read: if canManageAttendance() || isLinkedSelf();
+
+      allow create, update: if
+        request.resource.data.employeeId == employeeId
+        && request.resource.data.date == date
+        && date.matches('^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$')
+        && validAttendanceStatus(request.resource.data.status)
+        && request.resource.data.markedBy == request.auth.uid
+        && request.resource.data.markedAt is number
+        && (
+          // admin / plant-manager flow: any status, any date
+          (canManageAttendance()
+            && request.resource.data.markedByRole in ['admin', 'plant'])
+          // self flow: only present / half-day, marker role pinned to 'self'
+          || (isLinkedSelf()
+            && request.resource.data.markedByRole == 'self'
+            && request.resource.data.status in ['present', 'half-day'])
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    // /employees/{id}/salaryPayments/{auto} — append-only. Creating a
+    // payment requires manager rights over the parent employee.
+    match /employees/{employeeId}/salaryPayments/{auto} {
+      function parentEmployee() {
+        return get(/databases/$(database)/documents/employees/$(employeeId)).data;
+      }
+      function canPayThis() {
+        let emp = parentEmployee();
+        return isAdmin()
+          || ('plantId' in emp && isPlant() && caller().plantId == emp.plantId);
+      }
+
+      allow read: if canPayThis()
+        || (isSignedIn() && 'linkedUid' in parentEmployee()
+            && parentEmployee().linkedUid == request.auth.uid);
+
+      allow create: if canPayThis()
+        && request.resource.data.employeeId == employeeId
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.at is number
+        && request.resource.data.forMonth is string
+        && request.resource.data.forMonth.matches('^\\d{4}-(0[1-9]|1[0-2])$')
+        && request.resource.data.method in ['cash','bank'];
+
+      allow update, delete: if false;
+    }
+
+    // ---------- customer wallets (Phase 13 — wallet / dues) ----------
+    // /wallets/{walletId} — singleton per customer. walletId is the
+    // customer's normalized identifier (phone or invoice-time customerId).
+    // V1 trust model: admin-only writes; broader access (shop owner for
+    // invoice_payment, customer's pickup for refunds) comes later.
+    match /wallets/{walletId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.customerId == walletId
+        && request.resource.data.balance is number
+        && request.resource.data.updatedAt is number;
+      allow update: if isAdmin()
+        && request.resource.data.customerId == resource.data.customerId
+        && request.resource.data.balance is number
+        && request.resource.data.updatedAt is number;
+      allow delete: if false;
+    }
+
+    // /wallets/{id}/entries/{auto} — append-only. Each entry records the
+    // delta + post-write balance snapshot (Phase-13 audit).
+    match /wallets/{walletId}/entries/{auto} {
+      allow read: if isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.delta is number
+        && request.resource.data.delta != 0
+        && request.resource.data.reason in
+            ['topup','invoice_payment','refund','manual_adjust','loyalty_bonus']
+        && request.resource.data.balanceAfter is number
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.at is number;
+      allow update, delete: if false;
+    }
+
     // ---------- audit logs ----------
     // Append-only. Admin-read only. Any active user may create their own.
     match /auditLogs/{auto} {
@@ -400,6 +639,61 @@ service cloud.firestore {
         && request.resource.data.byUid == request.auth.uid
         && request.resource.data.byRole == caller().role
         && request.resource.data.at is number;
+      allow update, delete: if false;
+    }
+
+    // ---------- remittances (Phase 10 — cash trail) ----------
+    // /remittances/{auto} — append-only handovers between shop, pickup,
+    // and platform. Independent of the order state machine; see
+    // BLUEPRINT_v2 §17 for flow diagrams.
+    //
+    // Valid (fromRole → toRole) pairs and the caller who may write each:
+    //   shop     → pickup     : caller is the shop owner    (fromUid == auth.uid)
+    //   pickup   → platform   : caller is the pickup boy    (fromUid == auth.uid)
+    //   shop     → platform   : caller is the shop owner
+    //   pickup   → shop       : caller is the pickup boy    (secondary flow)
+    //   platform → shop       : caller is admin only        (secondary flow settle)
+    match /remittances/{auto} {
+      function validRemittancePair() {
+        let d = request.resource.data;
+        return
+          (d.fromRole == 'shop'     && d.toRole == 'pickup'   && isShop())   ||
+          (d.fromRole == 'pickup'   && d.toRole == 'platform' && isPickup()) ||
+          (d.fromRole == 'shop'     && d.toRole == 'platform' && isShop())   ||
+          (d.fromRole == 'pickup'   && d.toRole == 'shop'     && isPickup()) ||
+          (d.fromRole == 'platform' && d.toRole == 'shop'     && isAdmin());
+      }
+      function appliesToOk() {
+        let a = request.resource.data.appliesTo;
+        return ('invoiceIds' in a && a.invoiceIds is list && a.invoiceIds.size() > 0)
+            || ('collectionId' in a && a.collectionId is string && a.collectionId.size() > 0);
+      }
+
+      allow read: if isAdmin()
+        || (isSignedIn() && (
+              request.auth.uid == resource.data.fromUid
+              || ('toUid' in resource.data && request.auth.uid == resource.data.toUid)
+           ))
+        // Plant manager / supervisor can see remittances bound for their
+        // plant (Module 7 — plant cash-received view).
+        || (isPlant() && 'plantId' in resource.data
+            && resource.data.plantId == caller().plantId);
+
+      allow create: if isActiveUser()
+        && request.resource.data.fromUid == request.auth.uid
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.amount is number
+        && request.resource.data.amount > 0
+        && request.resource.data.method == 'cash'
+        && request.resource.data.at is number
+        && validRemittancePair()
+        && appliesToOk()
+        // Pair-specific: when receiver is a real user, toUid is required.
+        && (request.resource.data.toRole == 'platform'
+            || ('toUid' in request.resource.data
+                && request.resource.data.toUid is string
+                && request.resource.data.toUid.size() > 0));
+
       allow update, delete: if false;
     }
 
@@ -422,21 +716,25 @@ service cloud.firestore {
     }
 
     // ---------- shops ----------
-    // /shops/{shopId} is the source of truth for commission rules and shop
+    // /shops/{shopId} is the source of truth for commission and shop
     // metadata. Created/updated by admin only. Active users may read the
     // shop they need (createInvoice transaction reads /shops/{shopId} to
-    // snapshot commission rules into the new invoice items).
+    // snapshot the commission percent into the new invoice).
     function shopFieldsValid(d) {
       // ownerUid is optional: a shop can be created before a shop-user
       // exists (chicken-and-egg breaker). When present it must be a
       // non-empty string; when absent the field is omitted from the doc.
+      //
+      // Commission model v2: a single percent (0–100) on the gross
+      // totalAmount. Per-item rules and defaultCommissionPerUnit from v1
+      // are no longer accepted on new/updated shops.
       return d.shopId is string && d.shopId != ''
         && d.name is string && d.name != ''
         && d.code is string && d.code.matches('^[A-Z0-9]{2,8}$')
         && (!('ownerUid' in d) || (d.ownerUid is string && d.ownerUid != ''))
-        && d.commissionRules is list && d.commissionRules.size() >= 1
-        && d.defaultCommissionPerUnit is number
-        && d.defaultCommissionPerUnit >= 0
+        && d.commissionPercent is number
+        && d.commissionPercent >= 0
+        && d.commissionPercent <= 100
         && d.isActive is bool
         && d.createdAt is number;
     }

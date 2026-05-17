@@ -25,8 +25,7 @@ function makeShop(overrides: Record<string, unknown> = {}): Record<string, unkno
     name: "Demo Shop",
     code: "DNL01",
     ownerUid: "shop-A",
-    commissionRules: [{ itemType: "shirt", commissionPerUnit: 5 }],
-    defaultCommissionPerUnit: 3,
+    commissionPercent: 20,
     isActive: true,
     createdAt: Date.now(),
     ...overrides,
@@ -72,12 +71,28 @@ describe("/shops/{shopId}", () => {
     );
   });
 
-  test("create rejects empty commissionRules", async () => {
+  test("create rejects commissionPercent < 0", async () => {
     const adminUid = await seedAdmin(env);
     const ctx = env.authenticatedContext(adminUid);
     await assertFails(
-      ctx.firestore().doc("shops/S1").set(makeShop({ commissionRules: [] }))
+      ctx.firestore().doc("shops/S1").set(makeShop({ commissionPercent: -1 }))
     );
+  });
+
+  test("create rejects commissionPercent > 100", async () => {
+    const adminUid = await seedAdmin(env);
+    const ctx = env.authenticatedContext(adminUid);
+    await assertFails(
+      ctx.firestore().doc("shops/S1").set(makeShop({ commissionPercent: 101 }))
+    );
+  });
+
+  test("create rejects missing commissionPercent", async () => {
+    const adminUid = await seedAdmin(env);
+    const ctx = env.authenticatedContext(adminUid);
+    const bad = makeShop();
+    delete (bad as Record<string, unknown>).commissionPercent;
+    await assertFails(ctx.firestore().doc("shops/S1").set(bad));
   });
 
   test("active shop user can read any shop", async () => {
@@ -107,17 +122,13 @@ describe("/shops/{shopId}", () => {
     await assertFails(ctx.firestore().doc("shops/S1").get());
   });
 
-  test("admin can update commission rules", async () => {
+  test("admin can update commissionPercent", async () => {
     const adminUid = await seedAdmin(env);
     await seedShop("S1");
     const ctx = env.authenticatedContext(adminUid);
     await assertSucceeds(
       ctx.firestore().doc("shops/S1").update({
-        commissionRules: [
-          { itemType: "shirt", commissionPerUnit: 6 },
-          { itemType: "pants", commissionPerUnit: 8 },
-        ],
-        defaultCommissionPerUnit: 4,
+        commissionPercent: 15,
       })
     );
   });

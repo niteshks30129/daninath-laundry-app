@@ -1,5 +1,6 @@
 import firestore from "@react-native-firebase/firestore";
 import {
+  AUDIT_LOG_RETENTION_MS,
   InvoiceDocSchema,
   type InvoiceDoc,
   type OrderStatus,
@@ -309,6 +310,7 @@ async function runStateChange(args: RunArgs): Promise<void> {
       from: args.expectedFrom,
       to: args.nextStatus,
       at: now,
+      expiresAt: firestore.Timestamp.fromMillis(now + AUDIT_LOG_RETENTION_MS),
     });
 
     mergedInvoice = {

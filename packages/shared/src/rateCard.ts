@@ -23,22 +23,45 @@ export const LaundryServiceSchema = z.enum([
 
 export type LaundryService = z.infer<typeof LaundryServiceSchema>;
 
-export type RateCardCategory = "Male" | "Female" | "Male/Female" | "House Hold Items";
+export const RateCardCategorySchema = z.enum([
+  "Male",
+  "Female",
+  "Male/Female",
+  "House Hold Items",
+]);
+export type RateCardCategory = z.infer<typeof RateCardCategorySchema>;
 
-export type RateCardUnit = "Per Pcs." | "Per Set." | "Per pair";
+export const RateCardUnitSchema = z.enum(["Per Pcs.", "Per Set.", "Per pair"]);
+export type RateCardUnit = z.infer<typeof RateCardUnitSchema>;
 
-export interface RateCardItem {
-  /** Stable lowercase key used as InvoiceItem.itemType for commission lookup. */
-  itemType: string;
-  category: RateCardCategory;
-  /** Display label exactly as printed on the customer-facing rate card. */
-  name: string;
-  unit: RateCardUnit;
-  /** Per-unit prices in INR. `null` = service not offered. */
-  ironingOnly: number | null;
-  washingIroning: number | null;
-  dryCleaning: number | null;
-}
+/**
+ * One catalog row. `itemType` is the stable key used as InvoiceItem.itemType.
+ * Per-service prices are in INR; `null` means the service is not offered for
+ * this item (e.g. dry cleaning on towels).
+ */
+export const RateCardItemSchema = z.object({
+  itemType: z.string().trim().min(1).max(60),
+  category: RateCardCategorySchema,
+  name: z.string().trim().min(1).max(120),
+  unit: RateCardUnitSchema,
+  ironingOnly: z.number().nonnegative().nullable(),
+  washingIroning: z.number().nonnegative().nullable(),
+  dryCleaning: z.number().nonnegative().nullable(),
+});
+export type RateCardItem = z.infer<typeof RateCardItemSchema>;
+
+/**
+ * The full rate card stored as a single Firestore doc at /system/rateCard.
+ * One doc holds the entire catalog so admin edits are atomic and the
+ * app can subscribe once. Falls back to the bundled `RATE_CARD` below if
+ * the doc hasn't been seeded yet.
+ */
+export const RateCardDocSchema = z.object({
+  items: z.array(RateCardItemSchema).min(1),
+  updatedAt: z.number().int().nonnegative(),
+  updatedBy: z.string().min(1).optional(),
+});
+export type RateCardDoc = z.infer<typeof RateCardDocSchema>;
 
 export const RATE_CARD: ReadonlyArray<RateCardItem> = [
   // ---- Male ----
@@ -122,9 +145,16 @@ export const LAUNDRY_SERVICE_LABELS: Record<LaundryService, string> = {
   dryCleaning: "Dry Cleaning",
 };
 
-/** Look up a catalog item by its stable itemType key. */
-export function findRateCardItem(itemType: string): RateCardItem | undefined {
-  return RATE_CARD.find((r) => r.itemType === itemType);
+/**
+ * Look up a catalog item by its stable itemType key. Defaults to the
+ * bundled `RATE_CARD` but accepts a custom list so the live Firestore
+ * catalog can be used at call sites that have it loaded.
+ */
+export function findRateCardItem(
+  itemType: string,
+  catalog: ReadonlyArray<RateCardItem> = RATE_CARD
+): RateCardItem | undefined {
+  return catalog.find((r) => r.itemType === itemType);
 }
 
 /** Price for an item + service, or null if the service is not offered. */
@@ -142,9 +172,10 @@ export function getRate(item: RateCardItem, service: LaundryService): number | n
  */
 export function resolveRateCardLine(
   itemType: string,
-  service: LaundryService
+  service: LaundryService,
+  catalog: ReadonlyArray<RateCardItem> = RATE_CARD
 ): { item: RateCardItem; rate: number; name: string } {
-  const item = findRateCardItem(itemType);
+  const item = findRateCardItem(itemType, catalog);
   if (!item) {
     throw new Error(`Unknown item type "${itemType}". Not in rate card.`);
   }

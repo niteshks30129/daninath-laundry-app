@@ -1,5 +1,5 @@
 import type { LaundryService, ShopDoc } from "@laundry/shared";
-import { resolveCommissionPerUnit, resolveRateCardLine } from "@laundry/shared";
+import { computeShopCommission, resolveRateCardLine } from "@laundry/shared";
 
 /**
  * Monetary helpers. Kept in one place so we can swap to a proper money
@@ -22,15 +22,14 @@ export interface LinePreview {
   qty: number;
   rate: number;
   amount: number;
-  commissionPerUnit: number;
-  commissionAmount: number;
 }
 
 /**
  * Client-side preview of invoice totals. The server does the authoritative
  * calculation again inside createInvoice; this is purely for UI feedback
  * while the shop owner fills out the form. Rates are looked up from the
- * shared rate card — the client never invents them.
+ * shared rate card — the client never invents them. Commission is the
+ * shop-level percent applied to the gross total, mirroring createInvoice.
  */
 export function previewInvoice(
   shop: ShopDoc,
@@ -38,9 +37,7 @@ export function previewInvoice(
 ): { lines: LinePreview[]; totalAmount: number; commissionAmount: number; netPayable: number } {
   const lines = items.map((i) => {
     const { rate, name } = resolveRateCardLine(i.itemType, i.service);
-    const commissionPerUnit = resolveCommissionPerUnit(shop, i.itemType);
     const amount = round2(i.qty * rate);
-    const commissionAmount = round2(i.qty * commissionPerUnit);
     return {
       itemType: i.itemType,
       service: i.service,
@@ -48,12 +45,10 @@ export function previewInvoice(
       qty: i.qty,
       rate,
       amount,
-      commissionPerUnit,
-      commissionAmount,
     };
   });
   const totalAmount = round2(lines.reduce((s, l) => s + l.amount, 0));
-  const commissionAmount = round2(lines.reduce((s, l) => s + l.commissionAmount, 0));
+  const commissionAmount = computeShopCommission(shop, totalAmount);
   const netPayable = round2(totalAmount - commissionAmount);
   return { lines, totalAmount, commissionAmount, netPayable };
 }

@@ -17,7 +17,4 @@ config.resolver.nodeModulesPaths = [
   path.resolve(workspaceRoot, "node_modules"),
 ];
 
-// 3. Prevent Metro from trying to symlink-hoist dependencies it shouldn't.
-config.resolver.disableHierarchicalLookup = true;
-
 module.exports = config;

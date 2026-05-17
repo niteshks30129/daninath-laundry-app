@@ -61,9 +61,9 @@ const sessions: Partial<Record<Role, Session>> = {};
 let invoiceId: string;
 
 const authHost = process.env.FIREBASE_AUTH_EMULATOR_HOST ?? "127.0.0.1:9099";
-const firestoreHostPort = (process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8080").split(":");
-const firestoreHost = firestoreHostPort[0];
-const firestorePort = Number(firestoreHostPort[1]);
+const firestoreHostStr = process.env.FIRESTORE_EMULATOR_HOST ?? "127.0.0.1:8080";
+const firestoreHost: string = firestoreHostStr.split(":")[0] || "127.0.0.1";
+const firestorePort: number = Number(firestoreHostStr.split(":")[1] || "8080");
 
 async function makeSession(role: Role): Promise<Session> {
   const app = initializeApp({ projectId: PROJECT_ID, apiKey: "fake-emulator-key" }, `app-${role}`);
@@ -130,8 +130,8 @@ beforeAll(async () => {
       name: "Demo Shop",
       code: "DNL01",
       ownerUid: sessions.shop!.uid,
-      commissionRules: [{ itemType: "male-shirt", commissionPerUnit: 5 }],
-      defaultCommissionPerUnit: 2,
+      // v2: single percent on gross. 25% × Rs 60 = Rs 15.
+      commissionPercent: 25,
       isActive: true,
       createdAt: now,
     });
@@ -251,7 +251,7 @@ describe("Full lifecycle with REAL Auth emulator + Firestore emulator", () => {
     const s = sessions.shop!;
     const shopSnap = await getDoc(doc(s.db, `shops/${SHOP_ID}`));
     expect(shopSnap.exists()).toBe(true);
-    const shop = shopSnap.data();
+    const shop = shopSnap.data()!;
 
     const counterRef = doc(s.db, `counters/invoice_${SHOP_ID}`);
     const invoiceRef = doc(collection(s.db, "invoices"));
@@ -267,10 +267,9 @@ describe("Full lifecycle with REAL Auth emulator + Firestore emulator", () => {
 
       const qty = 3;
       const rate = 20;
-      const commissionPerUnit = 5;
       const amount = qty * rate;
-      const commissionAmount = qty * commissionPerUnit;
       const totalAmount = amount;
+      const commissionAmount = Math.round((totalAmount * shop.commissionPercent) / 100 * 100) / 100;
       const netPayable = totalAmount - commissionAmount;
 
       const docData = {
@@ -289,8 +288,6 @@ describe("Full lifecycle with REAL Auth emulator + Firestore emulator", () => {
             qty,
             rate,
             amount,
-            commissionPerUnit,
-            commissionAmount,
           },
         ],
         totalAmount,

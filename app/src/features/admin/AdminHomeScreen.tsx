@@ -26,6 +26,56 @@ export function AdminHomeScreen() {
           onPress: () => nav.navigate("Reports"),
         },
         {
+          label: "Shop balances",
+          icon: "scale-balance",
+          description: "Per-shop pending vs received — kis shop ka kitna pending hai.",
+          onPress: () => nav.navigate("ShopBalances"),
+        },
+        {
+          label: "Daily cash",
+          icon: "cash-multiple",
+          description: "Aaj ka net cash position — inflow / outflow / in transit.",
+          onPress: () => nav.navigate("DailyCash"),
+        },
+        {
+          label: "Expenses",
+          icon: "wallet-outline",
+          description: "Rent, utilities, fuel, salary — operating expense ledger.",
+          onPress: () => nav.navigate("Expenses"),
+        },
+        {
+          label: "Employees",
+          icon: "badge-account-horizontal",
+          description: "Plant staff + pickup boys; record salary payments.",
+          onPress: () => nav.navigate("Employees"),
+        },
+        {
+          label: "Attendance",
+          icon: "calendar-check",
+          description:
+            "Daily attendance — plant manager marks, admin overrides; monthly grid per employee.",
+          onPress: () => nav.navigate("Attendance"),
+        },
+        {
+          label: "Customer wallet",
+          icon: "wallet-bifold",
+          description: "Customer ka store credit / dues track karein.",
+          onPress: () => nav.navigate("CustomerWallet"),
+        },
+        {
+          label: "GST identity",
+          icon: "identifier",
+          description: "Platform ki GSTIN / address — tax invoice header.",
+          onPress: () => nav.navigate("EditOrgProfile"),
+        },
+        {
+          label: "Promotional banner",
+          icon: "tag-text",
+          description:
+            "Offer / advertisement jo har invoice PDF ke footer pe print hoga.",
+          onPress: () => nav.navigate("EditOrgProfile"),
+        },
+        {
           label: "Manage shops",
           icon: "store",
           description: "Create shops, edit commission rules.",
@@ -48,6 +98,12 @@ export function AdminHomeScreen() {
           icon: "tag-multiple",
           description: "View the central price list for all laundry items.",
           onPress: () => nav.navigate("RateCard"),
+        },
+        {
+          label: "Edit rate card",
+          icon: "tag-edit",
+          description: "Update per-item prices. Saves to Firestore.",
+          onPress: () => nav.navigate("EditRateCard"),
         },
       ]}
       body={

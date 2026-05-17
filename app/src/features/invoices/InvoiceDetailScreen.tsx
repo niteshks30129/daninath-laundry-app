@@ -17,11 +17,24 @@ import {
   type InvoiceDoc,
 } from "@laundry/shared";
 import { formatINR } from "@/lib/money";
-import {
-  shareInvoiceOnWhatsApp,
-  shareInvoiceGeneric,
-} from "@/lib/shareInvoice";
+import { shareInvoicePdf } from "@/lib/shareInvoice";
 import { InvoiceActions } from "@/features/invoices/InvoiceActions";
+import { useSession, type AuthProfile } from "@/store/session";
+
+/**
+ * Customer copy of an invoice (WhatsApp/Share) is a billing-side artifact:
+ * admin and the owning shop see and send it. Pickup/plant should not be able
+ * to leak the customer-facing total back to the customer mid-flow.
+ */
+function canShareInvoice(
+  profile: AuthProfile | null,
+  invoice: InvoiceDoc
+): boolean {
+  if (!profile) return false;
+  if (profile.role === "admin") return true;
+  if (profile.role === "shop" && profile.shopId === invoice.shopId) return true;
+  return false;
+}
 
 interface Props {
   invoiceId: string;
@@ -57,6 +70,7 @@ export function InvoiceDetailScreen({
   onPickupReturnFromPlant,
   onVerifyPickupToPlant,
 }: Props) {
+  const profile = useSession((s) => s.profile);
   const [invoice, setInvoice] = useState<InvoiceDoc | null>(null);
   const [history, setHistory] = useState<StatusEvent[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -203,22 +217,17 @@ export function InvoiceDetailScreen({
             bold
           />
         </Card.Content>
-        <Card.Actions>
-          <Button
-            mode="contained"
-            icon="whatsapp"
-            onPress={() => shareInvoiceOnWhatsApp(invoice)}
-          >
-            Send on WhatsApp
-          </Button>
-          <Button
-            mode="outlined"
-            icon="share-variant"
-            onPress={() => shareInvoiceGeneric(invoice)}
-          >
-            Share
-          </Button>
-        </Card.Actions>
+        {canShareInvoice(profile, invoice) ? (
+          <Card.Actions>
+            <Button
+              mode="contained"
+              icon="file-pdf-box"
+              onPress={() => shareInvoicePdf(invoice)}
+            >
+              Share invoice as PDF
+            </Button>
+          </Card.Actions>
+        ) : null}
       </Card>
 
       <Card>

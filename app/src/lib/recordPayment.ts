@@ -1,5 +1,6 @@
 import firestore from "@react-native-firebase/firestore";
 import {
+  AUDIT_LOG_RETENTION_MS,
   InvoiceDocSchema,
   type InvoiceDoc,
   type PaymentMethod,
@@ -112,11 +113,16 @@ export async function recordPayment(
 
     // 2. payment subcollection doc. paymentId mirrors the doc id so the
     //    PaymentDocSchema parses cleanly downstream.
+    //    `collectedByRole` is "shop" here because the shop counter took
+    //    the cash. Phase-10 secondary flow (pickup boy collects at the
+    //    customer's door) will route through its own helper and set
+    //    "pickup". Reports in BLUEPRINT_v2 §17 split balances by this.
     tx.set(paymentRef, {
       paymentId: paymentRef.id,
       invoiceId: args.invoiceId,
       amount: round2(args.amount),
       method: args.method,
+      collectedByRole: "shop",
       balanceAfter: newAmountPaid,
       byUid: args.caller.uid,
       at: now,
@@ -147,6 +153,7 @@ export async function recordPayment(
       amount: round2(args.amount),
       balanceAfter: newAmountPaid,
       at: now,
+      expiresAt: firestore.Timestamp.fromMillis(now + AUDIT_LOG_RETENTION_MS),
     });
 
     return {

@@ -1,23 +1,24 @@
 import { z } from "zod";
-import { MoneySchema } from "./invoice";
 
 /**
- * Commission model (v1):
- *   - Fixed amount per unit, varying by item type.
- *   - Each shop owns a list of rules keyed by itemType.
- *   - Invoice line-items resolve against the shop's rules at creation time;
- *     the resolved commissionPerUnit is then SNAPSHOTTED onto the invoice
- *     item so later rule edits don't retro-affect old invoices.
+ * Commission model (v2):
+ *   - One percentage stored per shop at creation time (e.g. 20 for "20%").
+ *   - createInvoice computes commission = round2(totalAmount × percent / 100)
+ *     and snapshots that onto the invoice's top-level commissionAmount.
+ *   - There are no per-item commissions any more; each line item's
+ *     commissionPerUnit / commissionAmount fields are left unset on new
+ *     invoices (the schema makes them optional for back-compat with old
+ *     invoices that still carry them).
  */
 export const ItemTypeSchema = z.string().trim().min(1).max(40);
 
-export const CommissionRuleSchema = z.object({
-  itemType: ItemTypeSchema,
-  /** flat commission per unit of this item type, in rupees */
-  commissionPerUnit: MoneySchema,
-});
-
-export type CommissionRule = z.infer<typeof CommissionRuleSchema>;
+/** 0–100 with up to 2 decimal places. Stored as a plain number, e.g. 7.5 = 7.5%. */
+export const CommissionPercentSchema = z
+  .number()
+  .finite()
+  .min(0)
+  .max(100)
+  .transform((n) => Math.round(n * 100) / 100);
 
 export const ShopDocSchema = z.object({
   shopId: z.string().min(1),
@@ -35,9 +36,12 @@ export const ShopDocSchema = z.object({
    * user's `shopId` in Manage users.
    */
   ownerUid: z.string().min(1).optional(),
-  commissionRules: z.array(CommissionRuleSchema).min(1),
-  /** fallback per-unit commission for item types not in commissionRules */
-  defaultCommissionPerUnit: MoneySchema,
+  /**
+   * Shop's own commission cut of the customer's gross total, in percent (0–100).
+   * The platform receives the remainder (totalAmount × (1 − commissionPercent/100)).
+   * See BLUEPRINT_v2 §16 for the canonical definition.
+   */
+  commissionPercent: CommissionPercentSchema,
   isActive: z.boolean(),
   createdAt: z.number().int().nonnegative(),
   updatedAt: z.number().int().nonnegative().optional(),
@@ -45,13 +49,12 @@ export const ShopDocSchema = z.object({
 
 export type ShopDoc = z.infer<typeof ShopDocSchema>;
 
-/**
- * Resolve the commission for a given item type against a shop's rules.
- * Unknown item types fall back to `defaultCommissionPerUnit`.
- */
-export function resolveCommissionPerUnit(shop: ShopDoc, itemType: string): number {
-  const hit = shop.commissionRules.find(
-    (r) => r.itemType.toLowerCase() === itemType.trim().toLowerCase()
-  );
-  return hit ? hit.commissionPerUnit : shop.defaultCommissionPerUnit;
+/** Compute the shop's own commission for an invoice's gross total. */
+export function computeShopCommission(shop: ShopDoc, totalAmount: number): number {
+  return Math.round((totalAmount * shop.commissionPercent) / 100 * 100) / 100;
+}
+
+/** What the shop owes the platform = total minus the shop's own commission. */
+export function computePlatformPayable(shop: ShopDoc, totalAmount: number): number {
+  return Math.round((totalAmount - computeShopCommission(shop, totalAmount)) * 100) / 100;
 }

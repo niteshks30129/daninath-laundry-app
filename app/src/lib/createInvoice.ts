@@ -2,21 +2,29 @@ import firestore, {
   FirebaseFirestoreTypes,
 } from "@react-native-firebase/firestore";
 import {
+  AUDIT_LOG_RETENTION_MS,
+  RATE_CARD,
+  RateCardDocSchema,
   ShopDocSchema,
-  resolveCommissionPerUnit,
+  computeGstBreakup,
+  computeShopCommission,
   resolveRateCardLine,
   type CreateInvoiceInput,
+  type GstBlock,
   type InvoiceDoc,
   type InvoiceItem,
+  type RateCardItem,
   type ShopDoc,
 } from "@laundry/shared";
 import { round2 } from "./money";
+import { getOrgProfile } from "@/store/orgProfile";
 
 /**
  * Atomic createInvoice transaction.
  *
  * Reads:
- *   - /shops/{shopId}              (commission rules + code)
+ *   - /shops/{shopId}              (commission percent + code)
+ *   - /system/rateCard             (authoritative catalog; missing → bundled)
  *   - /counters/invoice_{shopId}   (last sequence number; may not exist yet)
  *
  * Writes (all in the same transaction so rules see a consistent before/after):
@@ -49,6 +57,7 @@ export async function createInvoice(
   const db = firestore();
 
   const shopRef = db.doc(`shops/${input.shopId}`);
+  const rateCardRef = db.doc("system/rateCard");
   const counterRef = db.doc(`counters/invoice_${input.shopId}`);
   // Pre-allocate the invoice doc id outside the transaction so we can
   // reference it for both the parent and the statusHistory subcollection.
@@ -67,6 +76,16 @@ export async function createInvoice(
       throw new Error(`Shop ${input.shopId} is inactive.`);
     }
 
+    // /system/rateCard is the authoritative catalog. If admin hasn't seeded
+    // it yet we fall back to the bundled defaults — same effect as before
+    // the catalog moved to Firestore.
+    const rateCardSnap = await tx.get(rateCardRef);
+    const catalog: ReadonlyArray<RateCardItem> = (() => {
+      if (!rateCardSnap.exists) return RATE_CARD;
+      const parsed = RateCardDocSchema.safeParse(rateCardSnap.data());
+      return parsed.success ? parsed.data.items : RATE_CARD;
+    })();
+
     const counterSnap = await tx.get(counterRef);
     const lastSeq = readSeq(counterSnap);
     const nextSeq = lastSeq + 1;
@@ -78,10 +97,8 @@ export async function createInvoice(
     // follow". Any attempt to pass an unknown itemType or an unsupported
     // service throws and aborts the whole transaction.
     const items: InvoiceItem[] = input.items.map((i) => {
-      const { rate, name } = resolveRateCardLine(i.itemType, i.service);
-      const commissionPerUnit = resolveCommissionPerUnit(shop, i.itemType);
+      const { rate, name } = resolveRateCardLine(i.itemType, i.service, catalog);
       const amount = round2(i.qty * rate);
-      const commissionAmount = round2(i.qty * commissionPerUnit);
       return {
         itemType: i.itemType,
         service: i.service,
@@ -89,13 +106,44 @@ export async function createInvoice(
         qty: i.qty,
         rate,
         amount,
-        commissionPerUnit,
-        commissionAmount,
       };
     });
     const totalAmount = round2(items.reduce((s, l) => s + l.amount, 0));
-    const commissionAmount = round2(items.reduce((s, l) => s + l.commissionAmount, 0));
-    const netPayable = round2(totalAmount - commissionAmount);
+    // v2 commission: a single percent on the gross. Snapshot the absolute
+    // rupee value onto the invoice so later edits to shop.commissionPercent
+    // don't retro-affect already-issued invoices.
+    const commissionAmount = computeShopCommission(shop, totalAmount);
+
+    // GST (Module 4 / BLUEPRINT §19): when the form supplied gst input,
+    // compute the tax breakup against the platform's org profile. The
+    // customer's grand-total bill (netPayable) becomes tax-inclusive.
+    let gst: GstBlock | undefined;
+    let netPayable: number;
+    if (input.gst) {
+      const orgProfile = getOrgProfile();
+      const intraState = input.gst.customerStateCode === orgProfile.stateCode;
+      const breakup = computeGstBreakup({
+        subTotal: totalAmount,
+        rate: input.gst.rate,
+        intraState,
+      });
+      gst = {
+        enabled: true,
+        customerGstin: input.gst.customerGstin,
+        hsn: input.gst.hsn,
+        rate: input.gst.rate,
+        intraState,
+        subTotal: breakup.subTotal,
+        cgst: breakup.cgst,
+        sgst: breakup.sgst,
+        igst: breakup.igst,
+        grandTotal: breakup.grandTotal,
+        invoiceNumberGst: `${shop.code}/GST/${year}/${String(nextSeq).padStart(6, "0")}`,
+      };
+      netPayable = breakup.grandTotal;
+    } else {
+      netPayable = round2(totalAmount - commissionAmount);
+    }
 
     const now = Date.now();
     const invoiceDoc: InvoiceDoc = {
@@ -115,6 +163,7 @@ export async function createInvoice(
       status: "CREATED",
       paymentStatus: "unpaid",
       ...(input.specialNotes ? { specialNotes: input.specialNotes } : {}),
+      ...(gst ? { gst } : {}),
       createdBy: caller.uid,
       createdAt: now,
       updatedAt: now,
@@ -141,6 +190,7 @@ export async function createInvoice(
       invoiceId,
       shopId: input.shopId,
       at: now,
+      expiresAt: firestore.Timestamp.fromMillis(now + AUDIT_LOG_RETENTION_MS),
     });
 
     return { invoiceId, invoiceNumber, totalAmount, commissionAmount, netPayable };

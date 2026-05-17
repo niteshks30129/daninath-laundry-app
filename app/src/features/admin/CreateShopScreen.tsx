@@ -10,7 +10,6 @@ import {
   Button,
   Card,
   HelperText,
-  IconButton,
   Snackbar,
   Text,
   TextInput,
@@ -26,19 +25,12 @@ import type { AdminStackParamList } from "@/navigation/AdminStack";
 
 type Nav = NativeStackNavigationProp<AdminStackParamList, "CreateShop">;
 
-interface RuleDraft {
-  itemType: string;
-  commissionPerUnit: string;
-}
-
 interface ShopOwnerOption {
   uid: string;
   name: string;
   email: string;
   shopId?: string;
 }
-
-const emptyRule = (): RuleDraft => ({ itemType: "", commissionPerUnit: "" });
 
 export function CreateShopScreen() {
   const nav = useNavigation<Nav>();
@@ -48,8 +40,7 @@ export function CreateShopScreen() {
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [address, setAddress] = useState("");
-  const [defaultCommission, setDefaultCommission] = useState("");
-  const [rules, setRules] = useState<RuleDraft[]>([emptyRule()]);
+  const [commissionPercent, setCommissionPercent] = useState("");
   const [ownerUid, setOwnerUid] = useState("");
   const [owners, setOwners] = useState<ShopOwnerOption[]>([]);
 
@@ -72,23 +63,11 @@ export function CreateShopScreen() {
     return unsub;
   }, []);
 
-  const updateRule = (i: number, patch: Partial<RuleDraft>) =>
-    setRules((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
-  const addRule = () => setRules((prev) => [...prev, emptyRule()]);
-  const removeRule = (i: number) =>
-    setRules((prev) => (prev.length === 1 ? prev : prev.filter((_, idx) => idx !== i)));
-
   const onSubmit = async () => {
     if (!adminUid) {
       setServerError("Admin session lost. Sign in again.");
       return;
     }
-    const cleanRules = rules
-      .map((r) => ({
-        itemType: r.itemType.trim(),
-        commissionPerUnit: Number(r.commissionPerUnit),
-      }))
-      .filter((r) => r.itemType !== "" && Number.isFinite(r.commissionPerUnit) && r.commissionPerUnit >= 0);
 
     const payload = {
       shopId: shopId.trim(),
@@ -98,8 +77,7 @@ export function CreateShopScreen() {
       // Only include ownerUid when the admin picked one. Omitted = shop
       // created without an owner (assign later).
       ...(ownerUid.trim() ? { ownerUid: ownerUid.trim() } : {}),
-      commissionRules: cleanRules,
-      defaultCommissionPerUnit: Number(defaultCommission),
+      commissionPercent: Number(commissionPercent),
       isActive: true,
       createdAt: Date.now(),
     };
@@ -218,57 +196,25 @@ export function CreateShopScreen() {
         </Card>
 
         <Card>
-          <Card.Title title="Commission" />
-          <Card.Content style={{ gap: 12 }}>
-            <Field
-              label="Default per unit (₹)"
-              value={defaultCommission}
-              onChange={(v) => setDefaultCommission(v.replace(/[^0-9.]/g, ""))}
-              keyboardType="decimal-pad"
-              error={errors["defaultCommissionPerUnit"]}
-              disabled={submitting}
-            />
+          <Card.Title title="Shop commission" />
+          <Card.Content style={{ gap: 8 }}>
             <Text variant="bodySmall" style={styles.muted}>
-              Per-item-type overrides. At least one rule is required.
+              Shop's own cut as a percent of the customer's gross bill. The
+              platform receives the remainder. Example: 15% means on a
+              ₹1000 bill the shop keeps ₹150 and ₹850 is owed to the
+              platform. Locked-in on each invoice at creation time, so
+              later edits won't retro-affect older invoices.
             </Text>
-            {rules.map((r, idx) => (
-              <View key={idx} style={styles.ruleRow}>
-                <TextInput
-                  label="Item type"
-                  value={r.itemType}
-                  onChangeText={(v) => updateRule(idx, { itemType: v })}
-                  autoCapitalize="none"
-                  mode="outlined"
-                  dense
-                  style={styles.flex2}
-                  disabled={submitting}
-                />
-                <TextInput
-                  label="₹/unit"
-                  value={r.commissionPerUnit}
-                  onChangeText={(v) =>
-                    updateRule(idx, { commissionPerUnit: v.replace(/[^0-9.]/g, "") })
-                  }
-                  keyboardType="decimal-pad"
-                  mode="outlined"
-                  dense
-                  style={styles.flex1}
-                  disabled={submitting}
-                />
-                <IconButton
-                  icon="delete-outline"
-                  size={20}
-                  disabled={rules.length === 1 || submitting}
-                  onPress={() => removeRule(idx)}
-                />
-              </View>
-            ))}
-            <Button mode="outlined" icon="plus" onPress={addRule} disabled={submitting}>
-              Add rule
-            </Button>
-            {errors["commissionRules"] ? (
-              <HelperText type="error">{errors["commissionRules"]}</HelperText>
-            ) : null}
+            <Field
+              label="Shop commission (%)"
+              value={commissionPercent}
+              onChange={(v) => setCommissionPercent(v.replace(/[^0-9.]/g, ""))}
+              keyboardType="decimal-pad"
+              error={errors["commissionPercent"]}
+              disabled={submitting}
+              helper="0 – 100"
+            />
+            <CommissionPreview commissionPercent={commissionPercent} />
           </Card.Content>
         </Card>
 
@@ -333,6 +279,29 @@ function Field(props: FieldProps) {
   );
 }
 
+function CommissionPreview({ commissionPercent }: { commissionPercent: string }) {
+  const pct = Number(commissionPercent);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) return null;
+  const sample = 1000;
+  const shopCut = Math.round(((sample * pct) / 100) * 100) / 100;
+  const platformCut = Math.round((sample - shopCut) * 100) / 100;
+  return (
+    <View style={styles.previewBox}>
+      <Text variant="bodySmall" style={styles.muted}>
+        Example on ₹1,000 invoice:
+      </Text>
+      <View style={styles.previewRow}>
+        <Text>Shop keeps</Text>
+        <Text style={{ fontWeight: "700" }}>₹{shopCut}</Text>
+      </View>
+      <View style={styles.previewRow}>
+        <Text>Platform receives</Text>
+        <Text style={{ fontWeight: "700" }}>₹{platformCut}</Text>
+      </View>
+    </View>
+  );
+}
+
 function toOwner(
   doc: FirebaseFirestoreTypes.QueryDocumentSnapshot
 ): ShopOwnerOption | null {
@@ -348,9 +317,13 @@ function toOwner(
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  flex1: { flex: 1 },
-  flex2: { flex: 2 },
   container: { padding: 16, gap: 16, paddingBottom: 48 },
   muted: { opacity: 0.7 },
-  ruleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  previewBox: {
+    backgroundColor: "#F1F8F4",
+    borderRadius: 8,
+    padding: 12,
+    gap: 4,
+  },
+  previewRow: { flexDirection: "row", justifyContent: "space-between" },
 });

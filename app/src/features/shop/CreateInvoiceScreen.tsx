@@ -18,6 +18,7 @@ import {
   Portal,
   Searchbar,
   Snackbar,
+  Switch,
   Text,
   TextInput,
   TouchableRipple,
@@ -28,19 +29,24 @@ import firestore from "@react-native-firebase/firestore";
 import {
   CreateInvoiceInputSchema,
   LAUNDRY_SERVICE_LABELS,
-  RATE_CARD,
   RATE_CARD_CATEGORIES,
   ShopDocSchema,
+  computeGstBreakup,
   findRateCardItem,
+  type GstRate,
   type LaundryService,
   type RateCardCategory,
   type RateCardItem,
   type ShopDoc,
 } from "@laundry/shared";
 import { useSession } from "@/store/session";
+import { useRateCard } from "@/store/rateCard";
 import { createInvoice } from "@/lib/createInvoice";
 import { previewInvoice, formatINR } from "@/lib/money";
+import { useOrgProfile } from "@/store/orgProfile";
 import type { ShopStackParamList } from "@/navigation/ShopStack";
+
+const GST_RATES: ReadonlyArray<GstRate> = [0, 5, 12, 18, 28];
 
 type Nav = NativeStackNavigationProp<ShopStackParamList, "CreateInvoice">;
 
@@ -70,6 +76,7 @@ const SERVICE_SHORT: Record<LaundryService, string> = {
 export function CreateInvoiceScreen() {
   const nav = useNavigation<Nav>();
   const profile = useSession((s) => s.profile);
+  const catalog = useRateCard((s) => s.items);
 
   const [shop, setShop] = useState<ShopDoc | null>(null);
   const [shopErr, setShopErr] = useState<string | null>(null);
@@ -79,6 +86,15 @@ export function CreateInvoiceScreen() {
   const [customerAddress, setCustomerAddress] = useState("");
   const [specialNotes, setSpecialNotes] = useState("");
   const [items, setItems] = useState<DraftItem[]>([emptyItem()]);
+
+  // GST tax-invoice form (Module 4). Off by default; corporate customers
+  // toggle this on and supply their GSTIN + state code.
+  const orgProfile = useOrgProfile((s) => s.profile);
+  const [gstEnabled, setGstEnabled] = useState(false);
+  const [customerGstin, setCustomerGstin] = useState("");
+  const [customerStateCode, setCustomerStateCode] = useState("");
+  const [hsn, setHsn] = useState(orgProfile.hsnDefault);
+  const [gstRate, setGstRate] = useState<GstRate>(18);
 
   const [pickerOpenFor, setPickerOpenFor] = useState<number | null>(null);
 
@@ -103,7 +119,12 @@ export function CreateInvoiceScreen() {
           }
           const parsed = ShopDocSchema.safeParse(snap.data());
           if (!parsed.success) {
-            setShopErr("Shop document is malformed. Ask an admin to review it.");
+            const details = parsed.error.issues
+              .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
+              .join("; ");
+            setShopErr(
+              `Shop document is malformed. Ask an admin to review it.\n\nDetails: ${details}`
+            );
             setShop(null);
             return;
           }
@@ -182,6 +203,16 @@ export function CreateInvoiceScreen() {
       },
       items: numericItems,
       ...(specialNotes.trim() ? { specialNotes: specialNotes.trim() } : {}),
+      ...(gstEnabled
+        ? {
+            gst: {
+              customerGstin: customerGstin.trim().toUpperCase(),
+              customerStateCode: customerStateCode.trim(),
+              hsn: hsn.trim(),
+              rate: gstRate,
+            },
+          }
+        : {}),
     };
 
     const parsed = CreateInvoiceInputSchema.safeParse(payload);
@@ -285,9 +316,11 @@ export function CreateInvoiceScreen() {
           />
           <Card.Content style={{ gap: 12 }}>
             {items.map((it, idx) => {
-              const catalog = it.itemType ? findRateCardItem(it.itemType) : undefined;
+              const entry = it.itemType
+                ? findRateCardItem(it.itemType, catalog)
+                : undefined;
               const rate =
-                catalog && it.service ? catalog[it.service] ?? null : null;
+                entry && it.service ? entry[it.service] ?? null : null;
               const qtyNum = Number(it.qty);
               const lineAmount =
                 rate != null && Number.isFinite(qtyNum) && qtyNum > 0
@@ -305,20 +338,20 @@ export function CreateInvoiceScreen() {
                     />
                   </View>
                   <Button
-                    mode={catalog ? "outlined" : "contained-tonal"}
+                    mode={entry ? "outlined" : "contained-tonal"}
                     icon="tag-outline"
                     onPress={() => setPickerOpenFor(idx)}
                     disabled={submitting}
                     contentStyle={styles.pickButtonContent}
                   >
-                    {catalog
-                      ? `${catalog.name} · ${catalog.unit}`
+                    {entry
+                      ? `${entry.name} · ${entry.unit}`
                       : "Pick item from rate card"}
                   </Button>
-                  {catalog ? (
+                  {entry ? (
                     <View style={styles.chips}>
                       {SERVICE_ORDER.map((s) => {
-                        const offered = catalog[s] != null;
+                        const offered = entry[s] != null;
                         return (
                           <Chip
                             key={s}
@@ -328,7 +361,7 @@ export function CreateInvoiceScreen() {
                             onPress={() => updateItem(idx, { service: s })}
                           >
                             {SERVICE_SHORT[s]}
-                            {offered ? ` · ${formatINR(catalog[s] as number)}` : ""}
+                            {offered ? ` · ${formatINR(entry[s] as number)}` : ""}
                           </Chip>
                         );
                       })}
@@ -345,7 +378,7 @@ export function CreateInvoiceScreen() {
                       style={styles.flex1}
                       mode="outlined"
                       dense
-                      disabled={submitting || !catalog}
+                      disabled={submitting || !entry}
                     />
                     <View style={[styles.flex1, styles.ratePill]}>
                       <Text variant="labelSmall" style={styles.muted}>
@@ -397,6 +430,96 @@ export function CreateInvoiceScreen() {
         ) : null}
 
         <Card>
+          <Card.Title
+            title="GST tax invoice"
+            subtitle="Corporate / B2B billing — leave off for retail customers."
+          />
+          <Card.Content style={{ gap: 12 }}>
+            <View style={styles.toggleRow}>
+              <Switch
+                value={gstEnabled}
+                onValueChange={setGstEnabled}
+                disabled={submitting}
+              />
+              <Text style={{ flex: 1 }}>Generate as GST tax invoice</Text>
+            </View>
+            {gstEnabled ? (
+              <>
+                <TextInput
+                  label="Customer GSTIN"
+                  value={customerGstin}
+                  onChangeText={(v) => setCustomerGstin(v.toUpperCase())}
+                  autoCapitalize="characters"
+                  mode="outlined"
+                  error={!!errors["gst.customerGstin"]}
+                  disabled={submitting}
+                />
+                {errors["gst.customerGstin"] ? (
+                  <HelperText type="error">
+                    {errors["gst.customerGstin"]}
+                  </HelperText>
+                ) : null}
+                <TextInput
+                  label="Customer state code (e.g. 27 = MH)"
+                  value={customerStateCode}
+                  onChangeText={(v) =>
+                    setCustomerStateCode(v.replace(/[^0-9]/g, "").slice(0, 2))
+                  }
+                  keyboardType="number-pad"
+                  mode="outlined"
+                  error={!!errors["gst.customerStateCode"]}
+                  disabled={submitting}
+                />
+                {errors["gst.customerStateCode"] ? (
+                  <HelperText type="error">
+                    {errors["gst.customerStateCode"]}
+                  </HelperText>
+                ) : null}
+                <TextInput
+                  label="HSN / SAC code"
+                  value={hsn}
+                  onChangeText={setHsn}
+                  keyboardType="number-pad"
+                  mode="outlined"
+                  error={!!errors["gst.hsn"]}
+                  disabled={submitting}
+                />
+                {errors["gst.hsn"] ? (
+                  <HelperText type="error">{errors["gst.hsn"]}</HelperText>
+                ) : null}
+                <Text variant="bodySmall" style={styles.muted}>
+                  GST rate
+                </Text>
+                <View style={styles.chips}>
+                  {GST_RATES.map((r) => (
+                    <Chip
+                      key={r}
+                      selected={gstRate === r}
+                      onPress={() => setGstRate(r)}
+                      disabled={submitting}
+                      compact
+                    >
+                      {r}%
+                    </Chip>
+                  ))}
+                </View>
+                {preview && customerStateCode.length === 2 ? (
+                  <GstPreview
+                    subTotal={preview.totalAmount}
+                    rate={gstRate}
+                    intraState={customerStateCode === orgProfile.stateCode}
+                  />
+                ) : (
+                  <HelperText type="info" visible>
+                    Tax breakup preview appears jaise hi items + state code valid honge.
+                  </HelperText>
+                )}
+              </>
+            ) : null}
+          </Card.Content>
+        </Card>
+
+        <Card>
           <Card.Content>
             <TextInput
               label="Special notes (optional)"
@@ -437,6 +560,7 @@ export function CreateInvoiceScreen() {
         open={pickerOpenFor !== null}
         onDismiss={() => setPickerOpenFor(null)}
         onPick={(item) => pickerOpenFor !== null && pickCatalogRow(pickerOpenFor, item)}
+        catalog={catalog}
       />
     </KeyboardAvoidingView>
   );
@@ -450,9 +574,10 @@ interface PickerProps {
   open: boolean;
   onDismiss: () => void;
   onPick: (item: RateCardItem) => void;
+  catalog: ReadonlyArray<RateCardItem>;
 }
 
-function CatalogPickerModal({ open, onDismiss, onPick }: PickerProps) {
+function CatalogPickerModal({ open, onDismiss, onPick, catalog }: PickerProps) {
   const [filter, setFilter] = useState<RateCardCategory | "All">("All");
   const [query, setQuery] = useState("");
 
@@ -463,7 +588,7 @@ function CatalogPickerModal({ open, onDismiss, onPick }: PickerProps) {
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return RATE_CARD.filter(
+    return catalog.filter(
       (it) =>
         (filter === "All" || it.category === filter) &&
         (needle === "" || it.name.toLowerCase().includes(needle))
@@ -550,6 +675,37 @@ function Row({ label, value, bold }: { label: string; value: string; bold?: bool
   );
 }
 
+interface GstPreviewProps {
+  subTotal: number;
+  rate: GstRate;
+  intraState: boolean;
+}
+
+function GstPreview({ subTotal, rate, intraState }: GstPreviewProps) {
+  const breakup = useMemo(
+    () => computeGstBreakup({ subTotal, rate, intraState }),
+    [subTotal, rate, intraState],
+  );
+  return (
+    <View style={styles.gstPreviewBox}>
+      <Text variant="bodySmall" style={styles.muted}>
+        {intraState ? "Intra-state (CGST + SGST)" : "Inter-state (IGST)"}
+      </Text>
+      <Row label="Taxable" value={formatINR(breakup.subTotal)} />
+      {intraState ? (
+        <>
+          <Row label={`CGST @ ${rate / 2}%`} value={formatINR(breakup.cgst)} />
+          <Row label={`SGST @ ${rate / 2}%`} value={formatINR(breakup.sgst)} />
+        </>
+      ) : (
+        <Row label={`IGST @ ${rate}%`} value={formatINR(breakup.igst)} />
+      )}
+      <Divider style={{ marginVertical: 4 }} />
+      <Row label="Grand total" value={formatINR(breakup.grandTotal)} bold />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   flex1: { flex: 1 },
@@ -579,5 +735,12 @@ const styles = StyleSheet.create({
   pickerScroll: { marginTop: 8, maxHeight: 360 },
   pickRow: { paddingVertical: 10, paddingHorizontal: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: "rgba(0,0,0,0.08)" },
   pickRowInner: { gap: 2 },
+  toggleRow: { flexDirection: "row", alignItems: "center", gap: 12 },
+  gstPreviewBox: {
+    backgroundColor: "#F1F8F4",
+    borderRadius: 8,
+    padding: 12,
+    gap: 4,
+  },
   muted: { opacity: 0.65 },
 });

@@ -5,6 +5,8 @@ import { PickupHomeScreen } from "@/features/pickup/PickupHomeScreen";
 import { PickupInvoicesScreen } from "@/features/pickup/PickupInvoicesScreen";
 import { VerifyHandoverScreen } from "@/features/pickup/VerifyHandoverScreen";
 import { PickPlantScreen } from "@/features/pickup/PickPlantScreen";
+import { PickupCollectionScreen } from "@/features/pickup/PickupCollectionScreen";
+import { DepositAtPlantScreen } from "@/features/pickup/DepositAtPlantScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
@@ -18,6 +20,8 @@ export type PickupStackParamList = {
     stage: "shop_to_pickup" | "plant_to_pickup";
   };
   PickPlant: { invoiceId: string };
+  Collection: undefined;
+  DepositAtPlant: undefined;
   InvoiceDetail: { invoiceId: string };
   Notifications: undefined;
 };
@@ -53,6 +57,16 @@ export function PickupStack() {
         name="PickPlant"
         component={PickPlantScreen}
         options={{ title: "Send to plant" }}
+      />
+      <Stack.Screen
+        name="Collection"
+        component={PickupCollectionScreen}
+        options={{ title: "Cash ledger" }}
+      />
+      <Stack.Screen
+        name="DepositAtPlant"
+        component={DepositAtPlantScreen}
+        options={{ title: "Deposit at plant" }}
       />
       <Stack.Screen
         name="InvoiceDetail"

@@ -4,6 +4,9 @@ import { useNavigation, type NavigationProp } from "@react-navigation/native";
 import { PlantHomeScreen } from "@/features/plant/PlantHomeScreen";
 import { PlantInvoicesScreen } from "@/features/plant/PlantInvoicesScreen";
 import { VerifyPickupToPlantScreen } from "@/features/plant/VerifyPickupToPlantScreen";
+import { PlantCashReceivedScreen } from "@/features/plant/PlantCashReceivedScreen";
+import { PlantAttendanceScreen } from "@/features/plant/PlantAttendanceScreen";
+import { EmployeeAttendanceMonthScreen } from "@/features/employees/EmployeeAttendanceMonthScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
@@ -13,6 +16,9 @@ export type PlantStackParamList = {
   Home: undefined;
   Invoices: undefined;
   VerifyPickupToPlant: { invoiceId: string };
+  CashReceived: undefined;
+  Attendance: undefined;
+  EmployeeAttendanceMonth: { employeeId: string };
   InvoiceDetail: { invoiceId: string };
   Notifications: undefined;
 };
@@ -43,6 +49,21 @@ export function PlantStack() {
         name="VerifyPickupToPlant"
         component={VerifyPickupToPlantScreen}
         options={{ title: "Verify pickup handover" }}
+      />
+      <Stack.Screen
+        name="CashReceived"
+        component={PlantCashReceivedScreen}
+        options={{ title: "Cash received" }}
+      />
+      <Stack.Screen
+        name="Attendance"
+        component={PlantAttendanceScreen}
+        options={{ title: "Attendance" }}
+      />
+      <Stack.Screen
+        name="EmployeeAttendanceMonth"
+        component={EmployeeAttendanceMonthScreen}
+        options={{ title: "Monthly attendance" }}
       />
       <Stack.Screen
         name="InvoiceDetail"

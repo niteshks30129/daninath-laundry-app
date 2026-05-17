@@ -69,11 +69,8 @@ export function ShopsListScreen() {
                 {item.shopId} · code {item.code}
               </Text>
               <View style={styles.chips}>
-                <Chip compact icon="cash">
-                  default ₹{item.defaultCommissionPerUnit}/unit
-                </Chip>
-                <Chip compact icon="format-list-bulleted">
-                  {item.commissionRules.length} rules
+                <Chip compact icon="percent">
+                  {item.commissionPercent}% shop cut
                 </Chip>
                 {!item.isActive ? (
                   <Chip compact icon="alert">

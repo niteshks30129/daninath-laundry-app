@@ -65,8 +65,9 @@ beforeAll(async () => {
       name: "Demo Shop",
       code: "DNL01",
       ownerUid: SHOP_UID,
-      commissionRules: [{ itemType: "male-shirt", commissionPerUnit: 5 }],
-      defaultCommissionPerUnit: 2,
+      // v2: single % on gross. 25% × Rs 60 = Rs 15 — same numbers as the
+      // old per-item model so downstream assertions don't have to shift.
+      commissionPercent: 25,
       isActive: true,
       createdAt: now,
     });
@@ -197,13 +198,12 @@ describe("Full invoice lifecycle (T0 → T13) on emulator", () => {
         const nextSeq = lastSeq + 1;
         const now = Date.now();
 
-        // One item: 3 shirts @ Rs 20 (washingIroning) = Rs 60, commission Rs 15
+        // One item: 3 shirts @ Rs 20 = Rs 60. Shop commission 25% = Rs 15.
         const qty = 3;
         const rate = 20;
-        const commissionPerUnit = 5;
         const amount = qty * rate;
-        const commissionAmount = qty * commissionPerUnit;
         const totalAmount = amount;
+        const commissionAmount = Math.round((totalAmount * shop.commissionPercent) / 100 * 100) / 100;
         const netPayable = totalAmount - commissionAmount;
 
         const doc = {
@@ -222,8 +222,6 @@ describe("Full invoice lifecycle (T0 → T13) on emulator", () => {
               qty,
               rate,
               amount,
-              commissionPerUnit,
-              commissionAmount,
             },
           ],
           totalAmount,

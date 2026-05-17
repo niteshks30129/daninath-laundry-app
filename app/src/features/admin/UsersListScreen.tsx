@@ -17,7 +17,7 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import firestore, {
   FirebaseFirestoreTypes,
 } from "@react-native-firebase/firestore";
-import { Role, RoleSchema } from "@laundry/shared";
+import { PlantDocSchema, Role, RoleSchema } from "@laundry/shared";
 import { sendPasswordReset } from "@/auth/actions";
 import type { AdminStackParamList } from "@/navigation/AdminStack";
 
@@ -29,6 +29,11 @@ interface UserRow {
   isActive: boolean;
   shopId?: string;
   plantId?: string;
+}
+
+interface PlantOption {
+  plantId: string;
+  name: string;
 }
 
 type Nav = NativeStackNavigationProp<AdminStackParamList, "UsersList">;
@@ -50,6 +55,14 @@ export function UsersListScreen() {
   const [resetTarget, setResetTarget] = useState<UserRow | null>(null);
   const [resetSending, setResetSending] = useState(false);
 
+  // Plant-assignment dialog (Fix: pickup users were created without plantId,
+  // which blocked the Deposit-at-plant flow. Admin can now set/change it
+  // from this list without re-creating the user.)
+  const [plantTarget, setPlantTarget] = useState<UserRow | null>(null);
+  const [plantPick, setPlantPick] = useState<string>("");
+  const [plantSaving, setPlantSaving] = useState(false);
+  const [plants, setPlants] = useState<PlantOption[]>([]);
+
   useEffect(() => {
     const unsub = firestore()
       .collection("users")
@@ -63,6 +76,22 @@ export function UsersListScreen() {
           setError(err.message);
           setLoading(false);
         }
+      );
+    return unsub;
+  }, []);
+
+  useEffect(() => {
+    const unsub = firestore()
+      .collection("plants")
+      .onSnapshot(
+        (snap) =>
+          setPlants(
+            snap.docs
+              .map(toPlant)
+              .filter((p): p is PlantOption => p != null)
+              .sort((a, b) => a.name.localeCompare(b.name))
+          ),
+        () => setPlants([])
       );
     return unsub;
   }, []);
@@ -93,6 +122,32 @@ export function UsersListScreen() {
       setSnack(e instanceof Error ? e.message : String(e));
     } finally {
       setResetSending(false);
+    }
+  };
+
+  const openPlantDialog = (user: UserRow) => {
+    setPlantTarget(user);
+    setPlantPick(user.plantId ?? "");
+  };
+
+  const confirmPlant = async () => {
+    if (!plantTarget) return;
+    if (!plantPick) {
+      setSnack("Pehle plant pick karein");
+      return;
+    }
+    setPlantSaving(true);
+    try {
+      await firestore().doc(`users/${plantTarget.uid}`).update({
+        plantId: plantPick,
+        updatedAt: Date.now(),
+      });
+      setSnack(`Plant ${plantPick} assigned to ${plantTarget.name}`);
+      setPlantTarget(null);
+    } catch (e) {
+      setSnack(e instanceof Error ? e.message : String(e));
+    } finally {
+      setPlantSaving(false);
     }
   };
 
@@ -130,6 +185,13 @@ export function UsersListScreen() {
                     {item.email}
                   </Text>
                 </View>
+                {item.role === "pickup" || item.role === "plant" ? (
+                  <IconButton
+                    icon="factory"
+                    onPress={() => openPlantDialog(item)}
+                    accessibilityLabel={`Assign plant for ${item.name}`}
+                  />
+                ) : null}
                 <IconButton
                   icon="lock-reset"
                   onPress={() => setResetTarget(item)}
@@ -208,6 +270,58 @@ export function UsersListScreen() {
             </Button>
           </Dialog.Actions>
         </Dialog>
+
+        <Dialog
+          visible={!!plantTarget}
+          onDismiss={() => (plantSaving ? undefined : setPlantTarget(null))}
+        >
+          <Dialog.Title>
+            {plantTarget?.role === "pickup"
+              ? "Assign home plant"
+              : "Assign plant"}
+          </Dialog.Title>
+          <Dialog.Content>
+            <Text style={styles.dialogIntro}>
+              {plantTarget?.name} ko jis plant se link karna hai wo pick karein.
+              {plantTarget?.role === "pickup"
+                ? " Pickup boy is plant ke shops pe jaayega aur waapas yahin deposit karega."
+                : ""}
+            </Text>
+            {plants.length === 0 ? (
+              <Text>No plants yet. Create one in Manage plants first.</Text>
+            ) : (
+              <View style={styles.chips}>
+                {plants.map((p) => (
+                  <Chip
+                    key={p.plantId}
+                    selected={plantPick === p.plantId}
+                    onPress={() => setPlantPick(p.plantId)}
+                    disabled={plantSaving}
+                    icon="factory"
+                  >
+                    {p.name} · {p.plantId}
+                  </Chip>
+                ))}
+              </View>
+            )}
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button
+              onPress={() => setPlantTarget(null)}
+              disabled={plantSaving}
+            >
+              Cancel
+            </Button>
+            <Button
+              mode="contained"
+              onPress={confirmPlant}
+              loading={plantSaving}
+              disabled={plantSaving || !plantPick || plants.length === 0}
+            >
+              Save
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
       </Portal>
       <Snackbar
         visible={!!snack}
@@ -239,6 +353,14 @@ function toRow(
   };
 }
 
+function toPlant(
+  doc: FirebaseFirestoreTypes.QueryDocumentSnapshot
+): PlantOption | null {
+  const parsed = PlantDocSchema.safeParse(doc.data());
+  if (!parsed.success || !parsed.data.isActive) return null;
+  return { plantId: parsed.data.plantId, name: parsed.data.name };
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
@@ -249,4 +371,5 @@ const styles = StyleSheet.create({
   email: { opacity: 0.7 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
   fab: { position: "absolute", right: 16, bottom: 24 },
+  dialogIntro: { marginBottom: 12, opacity: 0.8 },
 });

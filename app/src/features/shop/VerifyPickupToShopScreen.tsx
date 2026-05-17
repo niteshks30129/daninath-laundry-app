@@ -21,6 +21,7 @@ import firestore from "@react-native-firebase/firestore";
 import { InvoiceDocSchema, type InvoiceDoc } from "@laundry/shared";
 import { useSession } from "@/store/session";
 import { verifyHandoverPickupToShop } from "@/lib/invoiceTransitions";
+import { formatINR } from "@/lib/money";
 import type { ShopStackParamList } from "@/navigation/ShopStack";
 
 type Nav = NativeStackNavigationProp<ShopStackParamList, "VerifyPickupToShop">;
@@ -160,6 +161,45 @@ export function VerifyPickupToShopScreen() {
         </Card>
 
         <Card>
+          <Card.Title
+            title="Cash settlement"
+            subtitle="Pickup-boy ko platform ka hissa cash dein, aapki commission apne paas rakhein."
+          />
+          <Card.Content style={{ gap: 6 }}>
+            <View style={styles.kvRow}>
+              <Text style={styles.kvLabel}>Invoice total</Text>
+              <Text style={styles.kvValue}>{formatINR(invoice.totalAmount)}</Text>
+            </View>
+            <View style={styles.kvRow}>
+              <Text style={styles.kvLabel}>Aapki commission (apne paas rakhein)</Text>
+              <Text style={[styles.kvValue, styles.commission]}>
+                − {formatINR(invoice.commissionAmount)}
+              </Text>
+            </View>
+            <View style={[styles.kvRow, styles.payRow]}>
+              <Text style={[styles.kvLabel, styles.payLabel]}>
+                Pickup-boy ko cash dein
+              </Text>
+              <Text style={[styles.kvValue, styles.payValue]}>
+                {formatINR(invoice.netPayable)}
+              </Text>
+            </View>
+            <Button
+              mode="contained-tonal"
+              icon="cash-fast"
+              onPress={() => nav.navigate("HandoverToPickup")}
+              style={{ marginTop: 8 }}
+            >
+              Cash hand over record karein
+            </Button>
+            <Text variant="bodySmall" style={styles.muted}>
+              Items verify ke baad "Hand cash to pickup" screen me yeh invoice
+              dikhega — wahaan select karke amount confirm karein.
+            </Text>
+          </Card.Content>
+        </Card>
+
+        <Card>
           <Card.Title title="Received" />
           <Card.Content style={{ gap: 8 }}>
             <TextInput
@@ -220,4 +260,16 @@ const styles = StyleSheet.create({
   itemRow: { flexDirection: "row", alignItems: "center", paddingVertical: 4 },
   totalRow: { borderTopWidth: 1, borderTopColor: "#0001", marginTop: 4, paddingTop: 8 },
   muted: { opacity: 0.7 },
+  kvRow: { flexDirection: "row", alignItems: "center", paddingVertical: 4 },
+  kvLabel: { flex: 1, opacity: 0.85 },
+  kvValue: { fontWeight: "600" },
+  commission: { color: "#0d7d4e" },
+  payRow: {
+    borderTopWidth: 1,
+    borderTopColor: "#0001",
+    marginTop: 4,
+    paddingTop: 8,
+  },
+  payLabel: { fontWeight: "700" },
+  payValue: { fontWeight: "800", color: "#B23A78", fontSize: 16 },
 });

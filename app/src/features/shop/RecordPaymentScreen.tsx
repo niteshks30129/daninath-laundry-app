@@ -116,6 +116,12 @@ export function RecordPaymentScreen() {
       setSubmitErr("Only shop owners can record payments.");
       return;
     }
+    if (invoice.status !== "RECEIVED_AT_SHOP") {
+      setSubmitErr(
+        `Payment can only be recorded after the goods are returned to your shop. Current status: ${invoice.status}.`
+      );
+      return;
+    }
     if (!validAmount) {
       setSubmitErr(
         amountNumber > remaining
@@ -146,7 +152,7 @@ export function RecordPaymentScreen() {
         setRemarks("");
       }
     } catch (e) {
-      setSubmitErr(e instanceof Error ? e.message : String(e));
+      setSubmitErr(humanisePaymentError(e));
     } finally {
       setSubmitting(false);
     }
@@ -172,6 +178,10 @@ export function RecordPaymentScreen() {
   }
 
   const alreadySettled = invoice.paymentStatus === "settled";
+  // Partial-payment loop and the T11 closing transition both require
+  // status == RECEIVED_AT_SHOP. Surfacing this as a precondition keeps the
+  // user from typing into a doomed form and seeing a raw permission-denied.
+  const canTakePayment = invoice.status === "RECEIVED_AT_SHOP";
 
   return (
     <KeyboardAvoidingView
@@ -201,6 +211,20 @@ export function RecordPaymentScreen() {
           <Card>
             <Card.Content>
               <Text>This invoice is already fully paid.</Text>
+            </Card.Content>
+          </Card>
+        ) : !canTakePayment ? (
+          <Card>
+            <Card.Title title="Not ready for payment" />
+            <Card.Content style={{ gap: 6 }}>
+              <Text>
+                Cash can only be collected once the goods are back at your
+                shop. The pickup and plant teams need to complete the round
+                trip first.
+              </Text>
+              <Text variant="bodySmall" style={styles.muted}>
+                Current status: {invoice.status}
+              </Text>
             </Card.Content>
           </Card>
         ) : (
@@ -300,6 +324,19 @@ function Row({ label, value, bold }: { label: string; value: string; bold?: bool
       </Text>
     </View>
   );
+}
+
+/**
+ * Translate the noisy RN-Firebase error codes (e.g.
+ * "[firestore/permission-denied] The caller does not have permission…")
+ * into a single sentence the cashier can actually act on.
+ */
+function humanisePaymentError(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  if (/permission-denied/i.test(raw)) {
+    return "Could not record this payment. Make sure the goods have been returned to your shop and you're signed in as the shop owner, then try again.";
+  }
+  return raw;
 }
 
 function toRow(

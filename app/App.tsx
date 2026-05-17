@@ -18,6 +18,8 @@ import { NavigationContainer } from "@react-navigation/native";
 import { configureFirebase } from "@/config/firebase";
 import { RootNavigator } from "@/navigation/RootNavigator";
 import { AuthListener } from "@/auth/AuthListener";
+import { RateCardListener } from "@/store/RateCardListener";
+import { OrgProfileListener } from "@/store/OrgProfileListener";
 import { initSentry } from "@/lib/sentry";
 import { initAppCheck } from "@/lib/appCheck";
 
@@ -49,9 +51,13 @@ export default function App() {
       <PaperProvider theme={theme}>
         <QueryClientProvider client={queryClient}>
           <AuthListener>
-            <NavigationContainer>
-              <RootNavigator />
-            </NavigationContainer>
+            <RateCardListener>
+              <OrgProfileListener>
+                <NavigationContainer>
+                  <RootNavigator />
+                </NavigationContainer>
+              </OrgProfileListener>
+            </RateCardListener>
           </AuthListener>
           <StatusBar style="auto" />
         </QueryClientProvider>

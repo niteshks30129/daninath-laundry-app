@@ -8,6 +8,8 @@ import { RateCardScreen } from "@/features/shop/RateCardScreen";
 import { SubmitForPickupScreen } from "@/features/shop/SubmitForPickupScreen";
 import { VerifyPickupToShopScreen } from "@/features/shop/VerifyPickupToShopScreen";
 import { RecordPaymentScreen } from "@/features/shop/RecordPaymentScreen";
+import { HandoverToPickupScreen } from "@/features/shop/HandoverToPickupScreen";
+import { ShopDashboardScreen } from "@/features/shop/ShopDashboardScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
@@ -21,6 +23,8 @@ export type ShopStackParamList = {
   SubmitForPickup: { invoiceId: string };
   VerifyPickupToShop: { invoiceId: string };
   RecordPayment: { invoiceId: string };
+  HandoverToPickup: undefined;
+  Dashboard: undefined;
   InvoiceDetail: { invoiceId: string };
   Notifications: undefined;
 };
@@ -71,6 +75,16 @@ export function ShopStack() {
         name="RecordPayment"
         component={RecordPaymentScreen}
         options={{ title: "Record payment" }}
+      />
+      <Stack.Screen
+        name="HandoverToPickup"
+        component={HandoverToPickupScreen}
+        options={{ title: "Hand cash to pickup" }}
+      />
+      <Stack.Screen
+        name="Dashboard"
+        component={ShopDashboardScreen}
+        options={{ title: "Mera business" }}
       />
       <Stack.Screen
         name="InvoiceDetail"

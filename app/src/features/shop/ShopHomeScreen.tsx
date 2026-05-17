@@ -14,6 +14,12 @@ export function ShopHomeScreen() {
       title="Shop owner"
       actions={[
         {
+          label: "Mera business",
+          icon: "chart-line",
+          description: "Iss month kitna kaam, commission, pending — sab ek jagah.",
+          onPress: () => nav.navigate("Dashboard"),
+        },
+        {
           label: "Invoices",
           icon: "receipt",
           description: "View all invoices for your shop.",
@@ -24,6 +30,12 @@ export function ShopHomeScreen() {
           icon: "plus-circle",
           description: "Create a new pickup order.",
           onPress: () => nav.navigate("CreateInvoice"),
+        },
+        {
+          label: "Hand cash to pickup",
+          icon: "cash-fast",
+          description: "Pickup boy ko platform ki share hand over karein.",
+          onPress: () => nav.navigate("HandoverToPickup"),
         },
         {
           label: "Rate card",

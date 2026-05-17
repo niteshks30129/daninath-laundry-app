@@ -10,6 +10,16 @@ import { PlantsListScreen } from "@/features/admin/PlantsListScreen";
 import { CreatePlantScreen } from "@/features/admin/CreatePlantScreen";
 import { AdminInvoicesScreen } from "@/features/admin/AdminInvoicesScreen";
 import { AdminReportsScreen } from "@/features/admin/AdminReportsScreen";
+import { ShopBalanceReportScreen } from "@/features/admin/ShopBalanceReportScreen";
+import { ExpensesScreen } from "@/features/admin/ExpensesScreen";
+import { DailyCashReportScreen } from "@/features/admin/DailyCashReportScreen";
+import { EmployeesListScreen } from "@/features/admin/EmployeesListScreen";
+import { EmployeeDetailScreen } from "@/features/admin/EmployeeDetailScreen";
+import { AttendanceListScreen } from "@/features/admin/AttendanceListScreen";
+import { EmployeeAttendanceMonthScreen } from "@/features/employees/EmployeeAttendanceMonthScreen";
+import { CustomerWalletScreen } from "@/features/admin/CustomerWalletScreen";
+import { EditOrgProfileScreen } from "@/features/admin/EditOrgProfileScreen";
+import { EditRateCardScreen } from "@/features/admin/EditRateCardScreen";
 import { RateCardScreen } from "@/features/shop/RateCardScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
@@ -27,7 +37,17 @@ export type AdminStackParamList = {
   Invoices: undefined;
   InvoiceDetail: { invoiceId: string };
   Reports: undefined;
+  ShopBalances: undefined;
+  Expenses: undefined;
+  DailyCash: undefined;
+  Employees: undefined;
+  EmployeeDetail: { employeeId: string };
+  Attendance: undefined;
+  EmployeeAttendanceMonth: { employeeId: string };
+  CustomerWallet: undefined;
+  EditOrgProfile: undefined;
   RateCard: undefined;
+  EditRateCard: undefined;
   Notifications: undefined;
 };
 
@@ -94,9 +114,59 @@ export function AdminStack() {
         options={{ title: "Reports" }}
       />
       <Stack.Screen
+        name="ShopBalances"
+        component={ShopBalanceReportScreen}
+        options={{ title: "Shop balances" }}
+      />
+      <Stack.Screen
+        name="Expenses"
+        component={ExpensesScreen}
+        options={{ title: "Expenses" }}
+      />
+      <Stack.Screen
+        name="DailyCash"
+        component={DailyCashReportScreen}
+        options={{ title: "Daily cash" }}
+      />
+      <Stack.Screen
+        name="Employees"
+        component={EmployeesListScreen}
+        options={{ title: "Employees" }}
+      />
+      <Stack.Screen
+        name="EmployeeDetail"
+        component={EmployeeDetailScreen}
+        options={{ title: "Employee" }}
+      />
+      <Stack.Screen
+        name="Attendance"
+        component={AttendanceListScreen}
+        options={{ title: "Attendance" }}
+      />
+      <Stack.Screen
+        name="EmployeeAttendanceMonth"
+        component={EmployeeAttendanceMonthScreen}
+        options={{ title: "Monthly attendance" }}
+      />
+      <Stack.Screen
+        name="CustomerWallet"
+        component={CustomerWalletScreen}
+        options={{ title: "Customer wallet" }}
+      />
+      <Stack.Screen
+        name="EditOrgProfile"
+        component={EditOrgProfileScreen}
+        options={{ title: "GST identity" }}
+      />
+      <Stack.Screen
         name="RateCard"
         component={RateCardScreen}
         options={{ title: "Rate card" }}
+      />
+      <Stack.Screen
+        name="EditRateCard"
+        component={EditRateCardScreen}
+        options={{ title: "Edit rate card" }}
       />
       <Stack.Screen
         name="Notifications"

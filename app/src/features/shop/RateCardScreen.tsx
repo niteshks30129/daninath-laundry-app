@@ -9,12 +9,12 @@ import {
 } from "react-native-paper";
 import {
   LAUNDRY_SERVICE_LABELS,
-  RATE_CARD,
   RATE_CARD_CATEGORIES,
   type RateCardCategory,
   type RateCardItem,
 } from "@laundry/shared";
 import { formatINR } from "@/lib/money";
+import { useRateCard } from "@/store/rateCard";
 
 type Filter = RateCardCategory | "All";
 
@@ -23,6 +23,7 @@ const FILTERS: ReadonlyArray<Filter> = ["All", ...RATE_CARD_CATEGORIES];
 export function RateCardScreen() {
   const [filter, setFilter] = useState<Filter>("All");
   const [query, setQuery] = useState("");
+  const catalog = useRateCard((s) => s.items);
 
   const grouped = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -30,7 +31,7 @@ export function RateCardScreen() {
       (filter === "All" || it.category === filter) &&
       (needle === "" || it.name.toLowerCase().includes(needle));
     const byCat = new Map<RateCardCategory, RateCardItem[]>();
-    for (const it of RATE_CARD) {
+    for (const it of catalog) {
       if (!matches(it)) continue;
       const arr = byCat.get(it.category) ?? [];
       arr.push(it);
@@ -40,7 +41,7 @@ export function RateCardScreen() {
       const items = byCat.get(cat);
       return items && items.length > 0 ? [{ category: cat, items }] : [];
     });
-  }, [filter, query]);
+  }, [filter, query, catalog]);
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
