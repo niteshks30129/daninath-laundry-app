@@ -149,6 +149,8 @@ export function EmployeeAttendanceMonthScreen() {
       absent: 0,
       "half-day": 0,
       leave: 0,
+      weekoff: 0,
+      holiday: 0,
     };
     for (const r of Object.values(records)) c[r.status]++;
     return c;

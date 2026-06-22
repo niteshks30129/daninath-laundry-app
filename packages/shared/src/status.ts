@@ -6,12 +6,21 @@ import { Role } from "./roles";
  * both the client (for UI gating) and Cloud Functions (server-side
  * enforcement) agree on legal transitions.
  *
- * Product rules (v1):
- *   - No cancellation path. If we need emergency corrections we'll add
- *     an admin-only `voidInvoice` function later; it is NOT exposed now.
- *   - Partial payments are allowed. The order stays in RECEIVED_AT_SHOP
- *     while paymentStatus cycles unpaid -> partial; it transitions to
- *     PAYMENT_SETTLED only once the full net-payable is collected.
+ * Product rules (v3):
+ *   - Admin-only cancellation is allowed from CREATED or AWAITING_PICKUP
+ *     (before any physical handover has happened). The cancelled invoice
+ *     becomes a terminal record — no further transitions are permitted.
+ *   - Deliver-first flow: once the order is back at the shop
+ *     (RECEIVED_AT_SHOP) the shop hands it to the customer
+ *     (DELIVERED_TO_CUSTOMER) WITHOUT requiring payment — selling on credit
+ *     (udhaar) is allowed. Payment is then recorded against the delivered
+ *     invoice; partial payments cycle paymentStatus unpaid -> partial ->
+ *     settled while the order stays DELIVERED_TO_CUSTOMER. The invoice can
+ *     be closed (COMPLETED) even with an outstanding balance.
+ *   - Back-compat (v2 pay-first): older clients collect full payment first
+ *     (RECEIVED_AT_SHOP -> PAYMENT_SETTLED) and then deliver. Those
+ *     transitions are retained so in-flight invoices / not-yet-updated
+ *     apps keep working.
  */
 export const OrderStatus = {
   Created: "CREATED",
@@ -28,6 +37,8 @@ export const OrderStatus = {
   PaymentSettled: "PAYMENT_SETTLED",
   DeliveredToCustomer: "DELIVERED_TO_CUSTOMER",
   Completed: "COMPLETED",
+  /** Admin-only terminal state. Set when a bill is cancelled before pickup. */
+  Cancelled: "CANCELLED",
 } as const;
 
 export type OrderStatus = (typeof OrderStatus)[keyof typeof OrderStatus];
@@ -47,6 +58,7 @@ export const OrderStatusSchema = z.enum([
   "PAYMENT_SETTLED",
   "DELIVERED_TO_CUSTOMER",
   "COMPLETED",
+  "CANCELLED",
 ]);
 
 export const PaymentStatus = {
@@ -87,13 +99,27 @@ export const TRANSITIONS: ReadonlyArray<TransitionRule> = [
 
   { from: OrderStatus.InTransitToShop, to: OrderStatus.ReceivedAtShop, allowedRoles: [Role.Shop], action: "verifyHandoverPickupToShop" },
 
-  // Partial-payment loop: `recordPayment` may be called multiple times while
-  // status == RECEIVED_AT_SHOP and paymentStatus ∈ {unpaid, partial}. Only
-  // the call that closes the balance emits this transition.
-  { from: OrderStatus.ReceivedAtShop, to: OrderStatus.PaymentSettled, allowedRoles: [Role.Shop], action: "recordPayment" },
+  // v3 deliver-first: hand the order to the customer before any payment is
+  // collected (udhaar allowed). Payment is recorded afterwards against the
+  // DELIVERED_TO_CUSTOMER invoice via the partial-payment loop (status stays
+  // put while paymentStatus cycles unpaid -> partial -> settled).
+  { from: OrderStatus.ReceivedAtShop, to: OrderStatus.DeliveredToCustomer, allowedRoles: [Role.Shop, Role.Admin], action: "markDeliveredToCustomer" },
 
-  { from: OrderStatus.PaymentSettled, to: OrderStatus.DeliveredToCustomer, allowedRoles: [Role.Shop], action: "markDeliveredToCustomer" },
+  // Back-compat (v2 pay-first): older clients close the balance first
+  // (RECEIVED_AT_SHOP -> PAYMENT_SETTLED) and then deliver. The partial loop
+  // for those clients keeps status at RECEIVED_AT_SHOP until this closing
+  // transition fires. Retained so not-yet-updated apps keep working.
+  { from: OrderStatus.ReceivedAtShop, to: OrderStatus.PaymentSettled, allowedRoles: [Role.Shop], action: "recordPayment" },
+  { from: OrderStatus.PaymentSettled, to: OrderStatus.DeliveredToCustomer, allowedRoles: [Role.Shop, Role.Admin], action: "markDeliveredToCustomer" },
+
+  // Close — allowed even with an outstanding balance (udhaar write-up).
   { from: OrderStatus.DeliveredToCustomer, to: OrderStatus.Completed, allowedRoles: [Role.Shop, Role.Admin], action: "closeInvoice" },
+
+  // Admin-only emergency cancel. Only allowed before any physical handover
+  // (i.e. while the bill is still CREATED or the pickup boy has been
+  // assigned but hasn't collected the items yet).
+  { from: OrderStatus.Created,       to: OrderStatus.Cancelled, allowedRoles: [Role.Admin], action: "cancelInvoice" },
+  { from: OrderStatus.AwaitingPickup, to: OrderStatus.Cancelled, allowedRoles: [Role.Admin], action: "cancelInvoice" },
 ];
 
 export function legalTransitions(from: OrderStatus): TransitionRule[] {
@@ -110,6 +136,9 @@ export function isLegalTransition(from: OrderStatus, to: OrderStatus, by: Role):
 /**
  * Terminal states — no further user-driven transitions are possible.
  */
-export const TERMINAL_STATUSES: ReadonlyArray<OrderStatus> = [OrderStatus.Completed];
+export const TERMINAL_STATUSES: ReadonlyArray<OrderStatus> = [
+  OrderStatus.Completed,
+  OrderStatus.Cancelled,
+];
 
 export const isTerminal = (s: OrderStatus): boolean => TERMINAL_STATUSES.includes(s);

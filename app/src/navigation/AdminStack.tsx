@@ -6,8 +6,10 @@ import { UsersListScreen } from "@/features/admin/UsersListScreen";
 import { CreateUserScreen } from "@/features/admin/CreateUserScreen";
 import { ShopsListScreen } from "@/features/admin/ShopsListScreen";
 import { CreateShopScreen } from "@/features/admin/CreateShopScreen";
+import { EditShopScreen } from "@/features/admin/EditShopScreen";
 import { PlantsListScreen } from "@/features/admin/PlantsListScreen";
 import { CreatePlantScreen } from "@/features/admin/CreatePlantScreen";
+import { EditPlantScreen } from "@/features/admin/EditPlantScreen";
 import { AdminInvoicesScreen } from "@/features/admin/AdminInvoicesScreen";
 import { AdminReportsScreen } from "@/features/admin/AdminReportsScreen";
 import { ShopBalanceReportScreen } from "@/features/admin/ShopBalanceReportScreen";
@@ -15,8 +17,15 @@ import { ExpensesScreen } from "@/features/admin/ExpensesScreen";
 import { DailyCashReportScreen } from "@/features/admin/DailyCashReportScreen";
 import { EmployeesListScreen } from "@/features/admin/EmployeesListScreen";
 import { EmployeeDetailScreen } from "@/features/admin/EmployeeDetailScreen";
+import { EditEmployeeScreen } from "@/features/admin/EditEmployeeScreen";
 import { AttendanceListScreen } from "@/features/admin/AttendanceListScreen";
 import { EmployeeAttendanceMonthScreen } from "@/features/employees/EmployeeAttendanceMonthScreen";
+import { ClientsListScreen } from "@/features/corporate/ClientsListScreen";
+import { EditClientScreen } from "@/features/corporate/EditClientScreen";
+import { QuotationsListScreen } from "@/features/corporate/QuotationsListScreen";
+import { CreateQuotationScreen } from "@/features/corporate/CreateQuotationScreen";
+import { QuotationDetailScreen } from "@/features/corporate/QuotationDetailScreen";
+import type { ServiceCategory } from "@laundry/shared";
 import { CustomerWalletScreen } from "@/features/admin/CustomerWalletScreen";
 import { EditOrgProfileScreen } from "@/features/admin/EditOrgProfileScreen";
 import { EditRateCardScreen } from "@/features/admin/EditRateCardScreen";
@@ -32,8 +41,10 @@ export type AdminStackParamList = {
   CreateUser: undefined;
   ShopsList: undefined;
   CreateShop: undefined;
+  EditShop: { shopId: string };
   PlantsList: undefined;
   CreatePlant: undefined;
+  EditPlant: { plantId: string };
   Invoices: undefined;
   InvoiceDetail: { invoiceId: string };
   Reports: undefined;
@@ -42,8 +53,14 @@ export type AdminStackParamList = {
   DailyCash: undefined;
   Employees: undefined;
   EmployeeDetail: { employeeId: string };
+  EditEmployee: { employeeId: string };
   Attendance: undefined;
   EmployeeAttendanceMonth: { employeeId: string };
+  ClientsList: undefined;
+  EditClient: { clientId?: string };
+  QuotationsList: undefined;
+  CreateQuotation: { category?: ServiceCategory };
+  QuotationDetail: { quotationId: string };
   CustomerWallet: undefined;
   EditOrgProfile: undefined;
   RateCard: undefined;
@@ -89,6 +106,11 @@ export function AdminStack() {
         options={{ title: "Create shop" }}
       />
       <Stack.Screen
+        name="EditShop"
+        component={EditShopScreen}
+        options={{ title: "Edit shop" }}
+      />
+      <Stack.Screen
         name="PlantsList"
         component={PlantsListScreen}
         options={{ title: "Plants" }}
@@ -97,6 +119,11 @@ export function AdminStack() {
         name="CreatePlant"
         component={CreatePlantScreen}
         options={{ title: "Create plant" }}
+      />
+      <Stack.Screen
+        name="EditPlant"
+        component={EditPlantScreen}
+        options={{ title: "Edit plant" }}
       />
       <Stack.Screen
         name="Invoices"
@@ -139,6 +166,11 @@ export function AdminStack() {
         options={{ title: "Employee" }}
       />
       <Stack.Screen
+        name="EditEmployee"
+        component={EditEmployeeScreen}
+        options={{ title: "Edit employee" }}
+      />
+      <Stack.Screen
         name="Attendance"
         component={AttendanceListScreen}
         options={{ title: "Attendance" }}
@@ -147,6 +179,31 @@ export function AdminStack() {
         name="EmployeeAttendanceMonth"
         component={EmployeeAttendanceMonthScreen}
         options={{ title: "Monthly attendance" }}
+      />
+      <Stack.Screen
+        name="ClientsList"
+        component={ClientsListScreen}
+        options={{ title: "Clients" }}
+      />
+      <Stack.Screen
+        name="EditClient"
+        component={EditClientScreen}
+        options={{ title: "Client" }}
+      />
+      <Stack.Screen
+        name="QuotationsList"
+        component={QuotationsListScreen}
+        options={{ title: "Quotations & invoices" }}
+      />
+      <Stack.Screen
+        name="CreateQuotation"
+        component={CreateQuotationScreen}
+        options={{ title: "New quotation" }}
+      />
+      <Stack.Screen
+        name="QuotationDetail"
+        component={QuotationDetailScreen}
+        options={{ title: "Quotation detail" }}
       />
       <Stack.Screen
         name="CustomerWallet"

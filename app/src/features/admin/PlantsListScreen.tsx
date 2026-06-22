@@ -62,7 +62,10 @@ export function PlantsListScreen() {
           </Card>
         }
         renderItem={({ item }) => (
-          <Card style={[styles.row, !item.isActive && styles.inactive]}>
+          <Card
+            style={[styles.row, !item.isActive && styles.inactive]}
+            onPress={() => nav.navigate("EditPlant", { plantId: item.plantId })}
+          >
             <Card.Content>
               <Text variant="titleMedium">{item.name}</Text>
               <Text variant="bodySmall" style={styles.muted}>
@@ -74,13 +77,16 @@ export function PlantsListScreen() {
                   {item.address}
                 </Text>
               ) : null}
-              {!item.isActive ? (
-                <View style={{ marginTop: 6 }}>
+              <View style={styles.chips}>
+                {!item.isActive ? (
                   <Chip compact icon="alert">
                     inactive
                   </Chip>
-                </View>
-              ) : null}
+                ) : null}
+                <Chip compact icon="pencil">
+                  Edit
+                </Chip>
+              </View>
             </Card.Content>
           </Card>
         )}
@@ -109,5 +115,6 @@ const styles = StyleSheet.create({
   row: {},
   inactive: { opacity: 0.55 },
   muted: { opacity: 0.7 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
   fab: { position: "absolute", right: 16, bottom: 24 },
 });

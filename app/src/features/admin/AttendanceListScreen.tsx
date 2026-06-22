@@ -10,6 +10,7 @@ import {
   Searchbar,
   Snackbar,
   Text,
+  TextInput,
 } from "react-native-paper";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -45,7 +46,21 @@ const STATUSES: ReadonlyArray<AttendanceStatus> = [
   "half-day",
   "leave",
   "absent",
+  "weekoff",
+  "holiday",
 ];
+
+/** YYYY-MM-DD pattern for the manual date input. */
+const DATE_RE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/u;
+
+function nDaysAgo(n: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - n);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 /**
  * Admin daily attendance view. Date defaults to today; admin can step
@@ -57,6 +72,7 @@ export function AttendanceListScreen() {
   const adminUid = useSession((s) => s.uid);
 
   const [date, setDate] = useState(attendanceDateKey());
+  const [dateInput, setDateInput] = useState(attendanceDateKey());
   const [plantFilter, setPlantFilter] = useState<string | "All">("All");
   const [plants, setPlants] = useState<PlantOpt[]>([]);
   const [employees, setEmployees] = useState<EmployeeDoc[]>([]);
@@ -160,7 +176,31 @@ export function AttendanceListScreen() {
   const shiftDate = (deltaDays: number) => {
     const d = new Date(date + "T00:00:00");
     d.setDate(d.getDate() + deltaDays);
-    setDate(attendanceDateKey(d));
+    const next = attendanceDateKey(d);
+    setDate(next);
+    setDateInput(next);
+  };
+
+  /** Jump directly to an arbitrary YYYY-MM-DD typed in the date input. */
+  const onJumpToDate = () => {
+    const t = dateInput.trim();
+    if (!DATE_RE.test(t)) {
+      setError("Date YYYY-MM-DD format me hona chahiye (e.g. 2026-05-15).");
+      return;
+    }
+    if (t > today) {
+      setError("Future date select nahi kar sakte.");
+      return;
+    }
+    setError(null);
+    setDate(t);
+  };
+
+  /** Quick shortcut: jump to a relative date and update both states. */
+  const setDateTo = (key: string) => {
+    setDate(key);
+    setDateInput(key);
+    setError(null);
   };
 
   const today = attendanceDateKey();
@@ -233,6 +273,37 @@ export function AttendanceListScreen() {
             >
               {""}
             </Button>
+          </View>
+
+          <View style={styles.jumpRow}>
+            <TextInput
+              label="Jump to date"
+              value={dateInput}
+              onChangeText={setDateInput}
+              mode="outlined"
+              dense
+              autoCapitalize="none"
+              autoCorrect={false}
+              placeholder="YYYY-MM-DD"
+              style={{ flex: 1 }}
+            />
+            <Button mode="contained-tonal" icon="calendar" onPress={onJumpToDate}>
+              Go
+            </Button>
+          </View>
+          <View style={styles.chips}>
+            <Chip compact icon="calendar-today" onPress={() => setDateTo(today)}>
+              Today
+            </Chip>
+            <Chip compact onPress={() => setDateTo(nDaysAgo(1))}>
+              Yesterday
+            </Chip>
+            <Chip compact onPress={() => setDateTo(nDaysAgo(7))}>
+              −7 days
+            </Chip>
+            <Chip compact onPress={() => setDateTo(nDaysAgo(30))}>
+              −30 days
+            </Chip>
           </View>
 
           <View style={styles.summary}>
@@ -393,6 +464,7 @@ const styles = StyleSheet.create({
   container: { padding: 16, gap: 12, paddingBottom: 48 },
   center: { flex: 1, alignItems: "center", justifyContent: "center", padding: 16 },
   dateRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  jumpRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   empHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   summary: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

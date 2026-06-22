@@ -13,7 +13,12 @@ import {
   Text,
   TextInput,
 } from "react-native-paper";
-import { useRoute, type RouteProp } from "@react-navigation/native";
+import {
+  useNavigation,
+  useRoute,
+  type RouteProp,
+} from "@react-navigation/native";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import firestore from "@react-native-firebase/firestore";
 import {
   AttendanceDocSchema,
@@ -22,6 +27,8 @@ import {
   attendanceColor,
   attendanceMonthKey,
   attendanceShortLabel,
+  computeMonthlyEarnedSalary,
+  resolveSalaryConfig,
   salaryDueForMonth,
   type AttendanceDoc,
   type EmployeeDoc,
@@ -29,10 +36,12 @@ import {
 } from "@laundry/shared";
 import { useSession } from "@/store/session";
 import { recordSalaryPayment } from "@/lib/recordSalaryPayment";
+import { sharePayslipPdf } from "@/lib/sharePayslip";
 import { formatINR } from "@/lib/money";
 import type { AdminStackParamList } from "@/navigation/AdminStack";
 
 type Rt = RouteProp<AdminStackParamList, "EmployeeDetail">;
+type Nav = NativeStackNavigationProp<AdminStackParamList, "EmployeeDetail">;
 
 function currentMonthKey(): string {
   const d = new Date();
@@ -41,6 +50,7 @@ function currentMonthKey(): string {
 
 export function EmployeeDetailScreen() {
   const { params } = useRoute<Rt>();
+  const nav = useNavigation<Nav>();
   const profile = useSession((s) => s.profile);
 
   const [employee, setEmployee] = useState<EmployeeDoc | null>(null);
@@ -120,7 +130,34 @@ export function EmployeeDetailScreen() {
     [payments, month],
   );
 
-  const due = employee ? salaryDueForMonth(employee, paidThisMonth) : 0;
+  /** Attendance-aware salary: baseSalary × paidDays / daysInMonth, where
+   *  paidDays respects the per-employee salaryConfig (paid weekoffs /
+   *  holidays / leaves). For employees without an explicit config the
+   *  default (everything paid, Sunday weekoff) applies. */
+  const monthly = useMemo(() => {
+    if (!employee) return null;
+    return computeMonthlyEarnedSalary(employee, attendance, monthPrefix);
+  }, [employee, attendance, monthPrefix]);
+
+  const due = employee && monthly
+    ? salaryDueForMonth(employee, monthly.earnedSalary, paidThisMonth)
+    : 0;
+
+  const [payslipBusy, setPayslipBusy] = useState(false);
+  const onSharePayslip = async () => {
+    if (!employee || !monthly) return;
+    setPayslipBusy(true);
+    try {
+      await sharePayslipPdf({
+        employee,
+        monthly,
+        paidThisMonth,
+        config: resolveSalaryConfig(employee),
+      });
+    } finally {
+      setPayslipBusy(false);
+    }
+  };
 
   const toggleActive = async () => {
     if (!employee) return;
@@ -193,7 +230,12 @@ export function EmployeeDetailScreen() {
               {due > 0 ? formatINR(due) : "Paid"}
             </Text>
             <Text variant="bodySmall" style={styles.heroSub}>
-              Paid {formatINR(paidThisMonth)} of {formatINR(employee.baseSalary)}
+              Earned {formatINR(monthly?.earnedSalary ?? 0)}
+              {monthly
+                ? ` · ${monthly.paidDays}/${monthly.daysInMonth} paid days`
+                : ""}{" "}
+              · paid {formatINR(paidThisMonth)} of{" "}
+              {formatINR(employee.baseSalary)} base
             </Text>
           </Card.Content>
         </Card>
@@ -207,6 +249,25 @@ export function EmployeeDetailScreen() {
             style={{ flex: 1 }}
           >
             Pay salary
+          </Button>
+          <Button
+            mode="outlined"
+            icon="file-pdf-box"
+            onPress={onSharePayslip}
+            loading={payslipBusy}
+            disabled={payslipBusy || !monthly}
+          >
+            Payslip
+          </Button>
+          <Button
+            mode="outlined"
+            icon="pencil"
+            onPress={() =>
+              nav.navigate("EditEmployee", { employeeId: employee.employeeId })
+            }
+            disabled={!profile || profile.role !== "admin"}
+          >
+            Edit
           </Button>
           <Button
             mode="outlined"

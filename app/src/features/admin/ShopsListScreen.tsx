@@ -62,7 +62,10 @@ export function ShopsListScreen() {
           </Card>
         }
         renderItem={({ item }) => (
-          <Card style={[styles.row, !item.isActive && styles.inactive]}>
+          <Card
+            style={[styles.row, !item.isActive && styles.inactive]}
+            onPress={() => nav.navigate("EditShop", { shopId: item.shopId })}
+          >
             <Card.Content>
               <Text variant="titleMedium">{item.name}</Text>
               <Text variant="bodySmall" style={styles.muted}>
@@ -77,6 +80,9 @@ export function ShopsListScreen() {
                     inactive
                   </Chip>
                 ) : null}
+                <Chip compact icon="pencil">
+                  Edit
+                </Chip>
               </View>
             </Card.Content>
           </Card>

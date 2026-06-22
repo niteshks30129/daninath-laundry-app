@@ -14,6 +14,7 @@ import {
   loadShopBalances,
   type ShopBalanceRow,
 } from "@/lib/shopBalanceReport";
+import { shareShopBalanceReportPdf } from "@/lib/shareReport";
 import { formatINR } from "@/lib/money";
 
 /**
@@ -78,6 +79,11 @@ export function ShopBalanceReportScreen() {
     void fetch();
   }, [fetch]);
 
+  const rangeLabel = useMemo(
+    () => RANGE_PRESETS.find((p) => p.key === rangeKey)?.label ?? "All time",
+    [rangeKey],
+  );
+
   const onShareCsv = useCallback(async () => {
     if (rows.length === 0) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -96,6 +102,11 @@ export function ShopBalanceReportScreen() {
       message: csv,
     });
   }, [rows]);
+
+  const onSharePdf = useCallback(async () => {
+    if (rows.length === 0 || !totals) return;
+    await shareShopBalanceReportPdf({ rows, totals, rangeLabel });
+  }, [rows, totals, rangeLabel]);
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
@@ -162,14 +173,26 @@ export function ShopBalanceReportScreen() {
         </HelperText>
       ) : null}
 
-      <Button
-        mode="contained-tonal"
-        icon="share-variant"
-        onPress={onShareCsv}
-        disabled={rows.length === 0}
-      >
-        Share CSV ({rows.length} shops)
-      </Button>
+      <View style={styles.shareRow}>
+        <Button
+          mode="contained"
+          icon="file-pdf-box"
+          onPress={onSharePdf}
+          disabled={rows.length === 0}
+          style={{ flex: 1 }}
+        >
+          Share PDF
+        </Button>
+        <Button
+          mode="contained-tonal"
+          icon="file-delimited"
+          onPress={onShareCsv}
+          disabled={rows.length === 0}
+          style={{ flex: 1 }}
+        >
+          CSV ({rows.length})
+        </Button>
+      </View>
 
       {error ? (
         <HelperText type="error" visible>
@@ -310,6 +333,7 @@ const styles = StyleSheet.create({
   container: { padding: 16, gap: 16, paddingBottom: 48 },
   center: { alignItems: "center", justifyContent: "center", padding: 24 },
   chipRow: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
+  shareRow: { flexDirection: "row", gap: 8 },
   kvRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   kvLabel: { width: 140, opacity: 0.7 },
   chipPending: { backgroundColor: "#FFEDDA" },

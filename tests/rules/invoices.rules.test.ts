@@ -449,6 +449,119 @@ describe("/invoices/{invoiceId} — partial payment loop", () => {
   });
 });
 
+describe("/invoices/{invoiceId} — deliver-first flow (v3)", () => {
+  test("shop delivers RECEIVED_AT_SHOP → DELIVERED_TO_CUSTOMER without payment", async () => {
+    await seedUser(env, "shop-A", "shop", { shopId: "S1" });
+    await seedInvoice(env, "I1", {
+      status: "RECEIVED_AT_SHOP",
+      amountPaid: 0,
+      paymentStatus: "unpaid",
+    });
+    const ctx = env.authenticatedContext("shop-A");
+    await assertSucceeds(
+      ctx.firestore().doc("invoices/I1").update({
+        status: "DELIVERED_TO_CUSTOMER",
+        updatedAt: Date.now(),
+      })
+    );
+  });
+
+  test("admin can deliver RECEIVED_AT_SHOP → DELIVERED_TO_CUSTOMER", async () => {
+    await seedAdmin(env, "admin-1");
+    await seedInvoice(env, "I1", {
+      status: "RECEIVED_AT_SHOP",
+      amountPaid: 0,
+      paymentStatus: "unpaid",
+    });
+    const ctx = env.authenticatedContext("admin-1");
+    await assertSucceeds(
+      ctx.firestore().doc("invoices/I1").update({
+        status: "DELIVERED_TO_CUSTOMER",
+        updatedAt: Date.now(),
+      })
+    );
+  });
+
+  test("non-owner shop CANNOT deliver", async () => {
+    await seedUser(env, "shop-X", "shop", { shopId: "OTHER" });
+    await seedInvoice(env, "I1", { status: "RECEIVED_AT_SHOP", shopId: "S1" });
+    const ctx = env.authenticatedContext("shop-X");
+    await assertFails(
+      ctx.firestore().doc("invoices/I1").update({
+        status: "DELIVERED_TO_CUSTOMER",
+        updatedAt: Date.now(),
+      })
+    );
+  });
+
+  test("partial payment AFTER delivery (status stays DELIVERED_TO_CUSTOMER)", async () => {
+    await seedUser(env, "shop-A", "shop", { shopId: "S1" });
+    await seedInvoice(env, "I1", {
+      status: "DELIVERED_TO_CUSTOMER",
+      amountPaid: 0,
+      paymentStatus: "unpaid",
+    });
+    const ctx = env.authenticatedContext("shop-A");
+    await assertSucceeds(
+      ctx.firestore().doc("invoices/I1").update({
+        amountPaid: 40,
+        paymentStatus: "partial",
+        updatedAt: Date.now(),
+      })
+    );
+  });
+
+  test("closing payment settles at DELIVERED_TO_CUSTOMER (amountPaid==totalAmount)", async () => {
+    await seedUser(env, "shop-A", "shop", { shopId: "S1" });
+    await seedInvoice(env, "I1", {
+      status: "DELIVERED_TO_CUSTOMER",
+      amountPaid: 40,
+      paymentStatus: "partial",
+    });
+    const ctx = env.authenticatedContext("shop-A");
+    await assertSucceeds(
+      ctx.firestore().doc("invoices/I1").update({
+        amountPaid: 100,
+        paymentStatus: "settled",
+        updatedAt: Date.now(),
+      })
+    );
+  });
+
+  test("payment at DELIVERED cannot exceed totalAmount", async () => {
+    await seedUser(env, "shop-A", "shop", { shopId: "S1" });
+    await seedInvoice(env, "I1", {
+      status: "DELIVERED_TO_CUSTOMER",
+      amountPaid: 0,
+      paymentStatus: "unpaid",
+    });
+    const ctx = env.authenticatedContext("shop-A");
+    await assertFails(
+      ctx.firestore().doc("invoices/I1").update({
+        amountPaid: 150,
+        paymentStatus: "settled",
+        updatedAt: Date.now(),
+      })
+    );
+  });
+
+  test("close DELIVERED_TO_CUSTOMER → COMPLETED with outstanding balance (udhaar)", async () => {
+    await seedUser(env, "shop-A", "shop", { shopId: "S1" });
+    await seedInvoice(env, "I1", {
+      status: "DELIVERED_TO_CUSTOMER",
+      amountPaid: 40,
+      paymentStatus: "partial",
+    });
+    const ctx = env.authenticatedContext("shop-A");
+    await assertSucceeds(
+      ctx.firestore().doc("invoices/I1").update({
+        status: "COMPLETED",
+        updatedAt: Date.now(),
+      })
+    );
+  });
+});
+
 describe("/invoices/{invoiceId} — locked fields", () => {
   test("shop cannot change items via update", async () => {
     await seedUser(env, "shop-A", "shop", { shopId: "S1" });

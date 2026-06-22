@@ -5,6 +5,7 @@ import { PlantHomeScreen } from "@/features/plant/PlantHomeScreen";
 import { PlantInvoicesScreen } from "@/features/plant/PlantInvoicesScreen";
 import { VerifyPickupToPlantScreen } from "@/features/plant/VerifyPickupToPlantScreen";
 import { PlantCashReceivedScreen } from "@/features/plant/PlantCashReceivedScreen";
+import { CashierSettlementScreen } from "@/features/plant/CashierSettlementScreen";
 import { PlantAttendanceScreen } from "@/features/plant/PlantAttendanceScreen";
 import { EmployeeAttendanceMonthScreen } from "@/features/employees/EmployeeAttendanceMonthScreen";
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
@@ -17,6 +18,7 @@ export type PlantStackParamList = {
   Invoices: undefined;
   VerifyPickupToPlant: { invoiceId: string };
   CashReceived: undefined;
+  CashierSettlement: { cashierEmployeeId: string };
   Attendance: undefined;
   EmployeeAttendanceMonth: { employeeId: string };
   InvoiceDetail: { invoiceId: string };
@@ -54,6 +56,11 @@ export function PlantStack() {
         name="CashReceived"
         component={PlantCashReceivedScreen}
         options={{ title: "Cash received" }}
+      />
+      <Stack.Screen
+        name="CashierSettlement"
+        component={CashierSettlementScreen}
+        options={{ title: "Cashier settlement" }}
       />
       <Stack.Screen
         name="Attendance"

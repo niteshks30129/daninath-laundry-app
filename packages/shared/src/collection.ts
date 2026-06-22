@@ -69,25 +69,44 @@ export type CollectionItemDoc = z.infer<typeof CollectionItemDocSchema>;
  *     SHOP ──(remit @ next pickup-boy visit)──► PICKUP (= shop→pickup)
  *     PICKUP ──(deposit @ plant)──► PLANT (= pickup→plant)
  *
+ *   Cashier-mediated flow (when the plant designates a `plant_cashier`):
+ *     PICKUP ──(deposit with cashier)──► CASHIER (= pickup→cashier)
+ *     CASHIER ──(hand-over to plant @ end of day)──► PLATFORM (= cashier→platform)
+ *
  *   Secondary flow (home-delivery cases):
  *     customer ──(cash @ door)──► PICKUP
  *     PICKUP ──(deposit @ plant)──► PLANT
  *     PLANT ──(settle shop share later, off-app or via reverse remittance)──► SHOP
  *
  * "platform" = "plant" for cash-flow purposes; the plant is the central
- * operator that owns the platform's share. We keep the term `platform`
- * in the schema for the virtual-party meaning ("the org as a whole").
+ * operator that owns the platform's share. "cashier" is a transient
+ * holder — they take physical custody from pickup boys and settle to the
+ * plant later, but accounting-wise the platform is still the eventual
+ * owner. We keep the term `platform` in the schema for the virtual-party
+ * meaning ("the org as a whole").
  */
-export const RemittanceFromRoleSchema = z.enum(["shop", "pickup", "platform"]);
-export const RemittanceToRoleSchema = z.enum(["shop", "pickup", "platform"]);
+export const RemittanceFromRoleSchema = z.enum([
+  "shop",
+  "pickup",
+  "platform",
+  "cashier",
+]);
+export const RemittanceToRoleSchema = z.enum([
+  "shop",
+  "pickup",
+  "platform",
+  "cashier",
+]);
 
 /** Pairs that are valid; everything else is rejected by superRefine. */
 const VALID_REMITTANCE_PAIRS: ReadonlySet<string> = new Set([
-  "shop->pickup",      // shop hands platform's share to pickup boy
-  "pickup->platform",  // pickup boy deposits cash at plant
-  "shop->platform",    // direct shop → platform (e.g. bank transfer / admin visit)
-  "pickup->shop",      // home-delivery cash forwarded to shop (rare)
-  "platform->shop",    // platform settles shop's commission share (home-delivery case)
+  "shop->pickup",       // shop hands platform's share to pickup boy
+  "pickup->platform",   // pickup boy deposits cash at plant (general)
+  "pickup->cashier",    // pickup boy deposits cash with a specific cashier
+  "cashier->platform",  // cashier hands over collected cash to the plant
+  "shop->platform",     // direct shop → platform (e.g. bank transfer / admin visit)
+  "pickup->shop",       // home-delivery cash forwarded to shop (rare)
+  "platform->shop",     // platform settles shop's commission share (home-delivery case)
 ]);
 
 /**
@@ -125,10 +144,24 @@ export const RecordRemittanceInputSchema = z
     /**
      * Plant involved in this remittance. Set on `pickup → platform`
      * deposits (the receiving plant) so admin / plant reports can
-     * aggregate inflows per plant.
+     * aggregate inflows per plant. Also set on cashier-mediated flows
+     * (`pickup → cashier`, `cashier → platform`) so the cashier's
+     * balance can be filtered by plant.
      */
     plantId: z.string().min(1).optional(),
     plantName: z.string().trim().min(1).max(120).optional(),
+    /**
+     * Cashier (a `plant_cashier` employee) involved. Set on
+     * `pickup → cashier` (receiver) and `cashier → platform` (sender).
+     *   - `cashierEmployeeId` = the `/employees/{id}` doc id (stable key
+     *     for cashier balance aggregation).
+     *   - `cashierName` = denormalised display name.
+     *   - `cashierUid` = the cashier employee's `linkedUid` if they have
+     *     an app login. Optional — many cashiers won't have one.
+     */
+    cashierEmployeeId: z.string().min(1).optional(),
+    cashierName: z.string().trim().min(1).max(120).optional(),
+    cashierUid: z.string().min(1).optional(),
     /** Declared shortfall at handover time. Both parties agree the gap exists. */
     shortfall: MoneySchema.optional(),
     remarks: z.string().trim().max(500).optional(),
@@ -149,6 +182,32 @@ export const RecordRemittanceInputSchema = z
     // For pickup→shop, same.
     if (data.fromRole === "pickup" && data.toRole === "shop" && !data.toUid) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["toUid"], message: "toUid (shop owner) required when pickup → shop" });
+    }
+    // Cashier-mediated flows REQUIRE a cashierEmployeeId so per-cashier
+    // balances can be aggregated. The name is also required for display
+    // on the receiver's side without a follow-up lookup.
+    if (data.toRole === "cashier" || data.fromRole === "cashier") {
+      if (!data.cashierEmployeeId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["cashierEmployeeId"],
+          message: "cashierEmployeeId is required for cashier-mediated remittances",
+        });
+      }
+      if (!data.cashierName) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["cashierName"],
+          message: "cashierName is required for cashier-mediated remittances",
+        });
+      }
+      if (!data.plantId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["plantId"],
+          message: "plantId is required for cashier-mediated remittances",
+        });
+      }
     }
   });
 
@@ -229,4 +288,26 @@ export function computePickupBoyCashOnHand({
   remittedOut,
 }: PickupBoyBalanceInput): number {
   return round2(receivedIn - remittedOut);
+}
+
+/* -------- Cashier (plant_cashier employee) balance -------- */
+
+export interface CashierBalanceInput {
+  /** Σ pickup→cashier received in window. */
+  receivedIn: number;
+  /** Σ cashier→platform settlements in window. */
+  settledOut: number;
+}
+
+/**
+ * Cash physically with the cashier right now (received from pickup boys
+ * minus what they've already handed over to the plant). Negative values
+ * mean over-settled (the cashier handed over more than they received in
+ * the window — usually means a prior-window carry-over).
+ */
+export function computeCashierBalance({
+  receivedIn,
+  settledOut,
+}: CashierBalanceInput): number {
+  return round2(receivedIn - settledOut);
 }

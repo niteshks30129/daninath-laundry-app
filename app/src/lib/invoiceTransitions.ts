@@ -210,11 +210,17 @@ export async function verifyHandoverPickupToShop(
   });
 }
 
-/** Transition T12 — shop marks the order delivered to the customer. */
+/**
+ * Transition T12 — shop hands the order to the customer.
+ *
+ * v3 deliver-first: allowed straight from RECEIVED_AT_SHOP (no payment
+ * required — udhaar). Also accepts PAYMENT_SETTLED for back-compat with the
+ * old pay-first flow / in-flight invoices that already settled.
+ */
 export async function markDeliveredToCustomer(args: BaseArgs): Promise<void> {
   await runStateChange({
     ...args,
-    expectedFrom: "PAYMENT_SETTLED",
+    expectedFrom: ["RECEIVED_AT_SHOP", "PAYMENT_SETTLED"],
     nextStatus: "DELIVERED_TO_CUSTOMER",
     action: "markDeliveredToCustomer",
   });
@@ -230,6 +236,36 @@ export async function closeInvoice(args: BaseArgs): Promise<void> {
   });
 }
 
+/**
+ * Admin-only emergency cancel.
+ * Allowed only from CREATED or AWAITING_PICKUP (before any physical
+ * handover has taken place). Accepts an optional reason string that is
+ * stored in the statusHistory entry for audit purposes.
+ */
+export async function cancelInvoice(
+  args: BaseArgs & { reason?: string }
+): Promise<void> {
+  const expectedFrom = await (async () => {
+    const snap = await firestore().doc(`invoices/${args.invoiceId}`).get();
+    if (!snap.exists) throw new Error(`Invoice ${args.invoiceId} not found.`);
+    const parsed = InvoiceDocSchema.safeParse(snap.data());
+    if (!parsed.success) throw new Error(`Invoice ${args.invoiceId} is malformed.`);
+    const status = parsed.data.status;
+    if (status !== "CREATED" && status !== "AWAITING_PICKUP") {
+      throw new InvalidStateError(args.invoiceId, status, ["CREATED", "AWAITING_PICKUP"]);
+    }
+    return status as "CREATED" | "AWAITING_PICKUP";
+  })();
+
+  await runStateChange({
+    ...args,
+    expectedFrom,
+    nextStatus: "CANCELLED",
+    action: "cancelInvoice",
+    ...(args.reason ? { invoicePatch: { cancelReason: args.reason } } : {}),
+  });
+}
+
 // -----------------------------------------------------------------------
 // internal
 // -----------------------------------------------------------------------
@@ -237,7 +273,8 @@ export async function closeInvoice(args: BaseArgs): Promise<void> {
 interface RunArgs {
   caller: TransitionCaller;
   invoiceId: string;
-  expectedFrom: OrderStatus;
+  /** Single status or any-of list the invoice must currently be in. */
+  expectedFrom: OrderStatus | OrderStatus[];
   nextStatus: OrderStatus;
   action: string;
   invoicePatch?: Record<string, unknown>;
@@ -261,6 +298,8 @@ async function runStateChange(args: RunArgs): Promise<void> {
   // after the transaction commits. Notifications are intentionally outside
   // the txn: failure to notify must not roll back a valid state change.
   let mergedInvoice: InvoiceDoc | null = null;
+  // Actual from-status resolved inside the txn (expectedFrom may be a list).
+  let resolvedFrom: OrderStatus | null = null;
 
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(invoiceRef);
@@ -272,9 +311,15 @@ async function runStateChange(args: RunArgs): Promise<void> {
       throw new Error(`Invoice ${args.invoiceId} is malformed.`);
     }
     const inv: InvoiceDoc = parsed.data;
-    if (inv.status !== args.expectedFrom) {
+    const expectedList = Array.isArray(args.expectedFrom)
+      ? args.expectedFrom
+      : [args.expectedFrom];
+    if (!expectedList.includes(inv.status)) {
       throw new InvalidStateError(args.invoiceId, inv.status, args.expectedFrom);
     }
+    // Record the ACTUAL from-status (matters when expectedFrom is a list).
+    const fromStatus = inv.status;
+    resolvedFrom = fromStatus;
 
     const now = Date.now();
     tx.update(invoiceRef, {
@@ -283,7 +328,7 @@ async function runStateChange(args: RunArgs): Promise<void> {
       ...(args.invoicePatch ?? {}),
     });
     tx.set(statusHistoryRef, {
-      from: args.expectedFrom,
+      from: fromStatus,
       to: args.nextStatus,
       action: args.action,
       byUid: args.caller.uid,
@@ -307,7 +352,7 @@ async function runStateChange(args: RunArgs): Promise<void> {
       byUid: args.caller.uid,
       byRole: args.caller.role,
       invoiceId: args.invoiceId,
-      from: args.expectedFrom,
+      from: fromStatus,
       to: args.nextStatus,
       at: now,
       expiresAt: firestore.Timestamp.fromMillis(now + AUDIT_LOG_RETENTION_MS),
@@ -328,7 +373,7 @@ async function runStateChange(args: RunArgs): Promise<void> {
         invoice: finalInvoice,
         action: args.action,
         callerUid: args.caller.uid,
-        fromStatus: args.expectedFrom,
+        fromStatus: resolvedFrom ?? args.nextStatus,
         toStatus: args.nextStatus,
       });
     } catch {

@@ -28,6 +28,7 @@ export const RateCardCategorySchema = z.enum([
   "Female",
   "Male/Female",
   "House Hold Items",
+  "Commercial Items",
 ]);
 export type RateCardCategory = z.infer<typeof RateCardCategorySchema>;
 
@@ -126,10 +127,33 @@ export const RATE_CARD: ReadonlyArray<RateCardItem> = [
   { itemType: "household-curtain-3x9-premium", category: "House Hold Items", name: "Curtain (3/9) Premium", unit: "Per Pcs.", ironingOnly: 20, washingIroning: 50, dryCleaning: null },
   { itemType: "household-sofa-cover", category: "House Hold Items", name: "Sofa Cover", unit: "Per Pcs.", ironingOnly: 20, washingIroning: 50, dryCleaning: null },
   { itemType: "household-metress-cover", category: "House Hold Items", name: "Metress cover", unit: "Per Pcs.", ironingOnly: 40, washingIroning: 100, dryCleaning: null },
-  { itemType: "household-door-mat", category: "House Hold Items", name: "Door mat", unit: "Per Pcs.", ironingOnly: null, washingIroning: 20, dryCleaning: null },
-  { itemType: "household-door-mat-big", category: "House Hold Items", name: "Door Mat big size", unit: "Per Pcs.", ironingOnly: null, washingIroning: 50, dryCleaning: null },
-  { itemType: "household-air-bag", category: "House Hold Items", name: "Air bag", unit: "Per Pcs.", ironingOnly: null, washingIroning: 100, dryCleaning: null },
-  { itemType: "household-trolley-bag", category: "House Hold Items", name: "Trolley bag", unit: "Per Pcs.", ironingOnly: null, washingIroning: 250, dryCleaning: null },
+  // Door mat split into normal/premium variants in the May 2026 rate card.
+  // The old "Door mat" itemType is preserved so existing invoices remain
+  // resolvable; the name + price reflect the new rate card.
+  { itemType: "household-door-mat", category: "House Hold Items", name: "Door mat (normal)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 15, dryCleaning: null },
+  { itemType: "household-door-mat-big", category: "House Hold Items", name: "Door Mat big size (Premium)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 20, dryCleaning: null },
+  // "Normal Iron" — generic per-piece ironing service for items not
+  // otherwise listed. Note the 7.5 paise price is intentional.
+  { itemType: "household-normal-iron", category: "House Hold Items", name: "Normal Iron", unit: "Per Pcs.", ironingOnly: 7.5, washingIroning: null, dryCleaning: null },
+
+  // ---- Commercial Items (Hotel B2B) ----
+  { itemType: "commercial-tent-parda", category: "Commercial Items", name: "Tent parda", unit: "Per Pcs.", ironingOnly: null, washingIroning: 100, dryCleaning: 180 },
+  { itemType: "commercial-bed-sheet-single-hotel", category: "Commercial Items", name: "Single Bed Sheet (Hotel)", unit: "Per Pcs.", ironingOnly: 10, washingIroning: 15, dryCleaning: 30 },
+  { itemType: "commercial-bed-sheet-double-hotel", category: "Commercial Items", name: "Double Bed Sheet (Hotel)", unit: "Per Pcs.", ironingOnly: 15, washingIroning: 20, dryCleaning: 40 },
+  { itemType: "commercial-pillow-cover-hotel", category: "Commercial Items", name: "Pillow Cover (Hotel)", unit: "Per Pcs.", ironingOnly: 5, washingIroning: 7, dryCleaning: 10 },
+  { itemType: "commercial-hand-towel-hotel", category: "Commercial Items", name: "Hand Towel (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 7, dryCleaning: 10 },
+  { itemType: "commercial-face-towel-hotel", category: "Commercial Items", name: "Face Towel (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 10, dryCleaning: 15 },
+  { itemType: "commercial-bath-towel-hotel", category: "Commercial Items", name: "Bath Towel (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 20, dryCleaning: 30 },
+  { itemType: "commercial-duvet-cover-single-hotel", category: "Commercial Items", name: "Single Dubet Cover (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 20, dryCleaning: 40 },
+  { itemType: "commercial-duvet-cover-double-hotel", category: "Commercial Items", name: "Double Dubet Cover (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 30, dryCleaning: 50 },
+  { itemType: "commercial-blanket-single-hotel", category: "Commercial Items", name: "Single Blanket (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 100, dryCleaning: 150 },
+  { itemType: "commercial-blanket-double-hotel", category: "Commercial Items", name: "Double Blanket (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 120, dryCleaning: 200 },
+  { itemType: "commercial-chef-coat-hotel", category: "Commercial Items", name: "Chef Court (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 25, dryCleaning: 35 },
+  { itemType: "commercial-shirt-paint-hotel", category: "Commercial Items", name: "Shirt/Paint (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 20, dryCleaning: 30 },
+  { itemType: "commercial-blazer-hotel", category: "Commercial Items", name: "Blazer (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 80, dryCleaning: 120 },
+  { itemType: "commercial-apron-hotel", category: "Commercial Items", name: "Apron (Hotel)", unit: "Per Pcs.", ironingOnly: null, washingIroning: 20, dryCleaning: 25 },
+  { itemType: "commercial-misc-1", category: "Commercial Items", name: "Misclaneous-1", unit: "Per Pcs.", ironingOnly: null, washingIroning: 30, dryCleaning: 60 },
+  { itemType: "commercial-misc-2", category: "Commercial Items", name: "Misclaneous-2", unit: "Per Pcs.", ironingOnly: null, washingIroning: 35, dryCleaning: 60 },
 ];
 
 export const RATE_CARD_CATEGORIES: ReadonlyArray<RateCardCategory> = [
@@ -137,6 +161,7 @@ export const RATE_CARD_CATEGORIES: ReadonlyArray<RateCardCategory> = [
   "Female",
   "Male/Female",
   "House Hold Items",
+  "Commercial Items",
 ];
 
 export const LAUNDRY_SERVICE_LABELS: Record<LaundryService, string> = {

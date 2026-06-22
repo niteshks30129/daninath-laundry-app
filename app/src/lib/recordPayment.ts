@@ -78,9 +78,15 @@ export async function recordPayment(
       throw new Error(`Invoice ${args.invoiceId} is malformed.`);
     }
     const inv: InvoiceDoc = parsed.data;
-    if (inv.status !== "RECEIVED_AT_SHOP") {
+    // v3 deliver-first: payment is collected against a DELIVERED_TO_CUSTOMER
+    // invoice. Back-compat: the old pay-first flow records against
+    // RECEIVED_AT_SHOP. Both are accepted.
+    if (
+      inv.status !== "RECEIVED_AT_SHOP" &&
+      inv.status !== "DELIVERED_TO_CUSTOMER"
+    ) {
       throw new Error(
-        `Invoice ${args.invoiceId} must be RECEIVED_AT_SHOP to accept payment (got ${inv.status}).`
+        `Invoice ${args.invoiceId} must be at the shop or delivered to accept payment (got ${inv.status}).`
       );
     }
     if (inv.paymentStatus === "settled") {
@@ -100,7 +106,11 @@ export async function recordPayment(
     const newPaymentStatus: "partial" | "settled" = closed
       ? "settled"
       : "partial";
-    const newStatus = closed ? "PAYMENT_SETTLED" : "RECEIVED_AT_SHOP";
+    // Pay-first (back-compat): the closing payment flips RECEIVED_AT_SHOP ->
+    // PAYMENT_SETTLED. Deliver-first: the order status never changes on
+    // payment — it stays DELIVERED_TO_CUSTOMER (even when fully settled).
+    const statusChanges = inv.status === "RECEIVED_AT_SHOP" && closed;
+    const newStatus = statusChanges ? "PAYMENT_SETTLED" : inv.status;
     const now = Date.now();
 
     // 1. invoice update
@@ -129,11 +139,13 @@ export async function recordPayment(
       ...(args.remarks ? { remarks: args.remarks } : {}),
     });
 
-    // 3. statusHistory entry only when the order status actually changed.
-    if (closed) {
+    // 3. statusHistory entry only when the order status actually changed
+    //    (pay-first closing payment). Deliver-first payments leave status
+    //    untouched, so no history row is written for them.
+    if (statusChanges) {
       tx.set(statusHistoryRef, {
-        from: "RECEIVED_AT_SHOP",
-        to: "PAYMENT_SETTLED",
+        from: inv.status,
+        to: newStatus,
         action: "recordPayment",
         byUid: args.caller.uid,
         byRole: args.caller.role,
@@ -148,7 +160,7 @@ export async function recordPayment(
       byUid: args.caller.uid,
       byRole: args.caller.role,
       invoiceId: args.invoiceId,
-      from: "RECEIVED_AT_SHOP",
+      from: inv.status,
       to: newStatus,
       amount: round2(args.amount),
       balanceAfter: newAmountPaid,

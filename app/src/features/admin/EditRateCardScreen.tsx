@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -19,6 +20,7 @@ import {
 } from "react-native-paper";
 import firestore from "@react-native-firebase/firestore";
 import {
+  RATE_CARD,
   RATE_CARD_CATEGORIES,
   RateCardDocSchema,
   type LaundryService,
@@ -217,6 +219,63 @@ export function EditRateCardScreen() {
       const { [itemType]: _gone, ...rest } = prev;
       return rest;
     });
+  };
+
+  /**
+   * One-tap reset that overwrites /system/rateCard with the exact catalog
+   * bundled in the app (the `RATE_CARD` constant from @laundry/shared).
+   * Used after a paper-rate-card revision is reflected in the bundle and
+   * we want Firestore to match — any pending Firestore-only edits or
+   * draft additions are discarded.
+   */
+  const onResetToBundle = () => {
+    if (!adminUid) {
+      setError("Admin session lost. Sign in again.");
+      return;
+    }
+    Alert.alert(
+      "Reset rate card?",
+      `Yeh /system/rateCard ko app bundle se overwrite kar dega (${RATE_CARD.length} items). Saari unsaved edits aur Firestore-only changes mit jayenge.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Reset",
+          style: "destructive",
+          onPress: async () => {
+            setError(null);
+            setSaving(true);
+            try {
+              const payload = RateCardDocSchema.parse({
+                items: RATE_CARD as RateCardItem[],
+                updatedAt: Date.now(),
+                updatedBy: adminUid,
+              });
+              await firestore().doc("system/rateCard").set(payload);
+              // Drop any local drafts that were in flight — listener will
+              // re-seed `drafts` from the new catalog on the next render.
+              setNewItems([]);
+              setDrafts(
+                Object.fromEntries(
+                  RATE_CARD.map((it) => [
+                    it.itemType,
+                    {
+                      ironingOnly: numToStr(it.ironingOnly),
+                      washingIroning: numToStr(it.washingIroning),
+                      dryCleaning: numToStr(it.dryCleaning),
+                    },
+                  ])
+                )
+              );
+              setSuccess(`Rate card reset to bundle · ${RATE_CARD.length} items`);
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e));
+            } finally {
+              setSaving(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const onSave = async () => {
@@ -492,6 +551,19 @@ export function EditRateCardScreen() {
         >
           Save rate card
         </Button>
+
+        <Button
+          mode="outlined"
+          onPress={onResetToBundle}
+          disabled={saving}
+          icon="refresh"
+        >
+          Reset to app bundle ({RATE_CARD.length} items)
+        </Button>
+        <HelperText type="info" visible style={styles.muted}>
+          App ke saath jo rate card bundled hai use Firestore me push karega.
+          Use this after a paper-rate-card revision is rolled into the app.
+        </HelperText>
       </ScrollView>
 
       <Snackbar

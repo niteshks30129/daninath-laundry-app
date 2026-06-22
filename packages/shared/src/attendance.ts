@@ -19,6 +19,14 @@ export const AttendanceStatusSchema = z.enum([
   "absent",
   "half-day",
   "leave",
+  // Optional flags that drive salary calculation:
+  //   weekoff = scheduled day off (e.g. Sunday). Paid only if the
+  //             employee's salaryConfig.paidWeekoffs is true.
+  //   holiday = company-declared holiday. Paid only if the employee's
+  //             salaryConfig.paidHolidays is true.
+  // Admin/plant can mark these; self-checkin cannot.
+  "weekoff",
+  "holiday",
 ]);
 export type AttendanceStatus = z.infer<typeof AttendanceStatusSchema>;
 
@@ -57,7 +65,7 @@ export function attendanceMonthKey(d: Date = new Date()): string {
   return attendanceDateKey(d).slice(0, 7);
 }
 
-/** Short single-char label for grid cells: P / A / H / L. */
+/** Short single-char label for grid cells: P / A / H / L / WO / HO. */
 export function attendanceShortLabel(s: AttendanceStatus): string {
   switch (s) {
     case "present":
@@ -68,6 +76,10 @@ export function attendanceShortLabel(s: AttendanceStatus): string {
       return "H";
     case "leave":
       return "L";
+    case "weekoff":
+      return "WO";
+    case "holiday":
+      return "HO";
   }
 }
 
@@ -82,5 +94,9 @@ export function attendanceColor(s: AttendanceStatus): string {
       return "#d97706"; // amber
     case "leave":
       return "#2563eb"; // blue
+    case "weekoff":
+      return "#6b7280"; // slate gray
+    case "holiday":
+      return "#a855f7"; // purple
   }
 }

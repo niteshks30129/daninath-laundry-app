@@ -454,6 +454,8 @@ function labelForRole(r: EmployeeRole): string {
       return "Plant manager";
     case "plant_supervisor":
       return "Plant supervisor";
+    case "plant_cashier":
+      return "Plant cashier";
     case "plant_delivery":
       return "Plant delivery";
     case "plant_ironing":

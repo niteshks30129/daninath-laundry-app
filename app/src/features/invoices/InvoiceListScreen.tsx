@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { FlatList, StyleSheet, View } from "react-native";
+import React, { useEffect, useMemo, useState } from "react";
+import { FlatList, ScrollView, StyleSheet, View } from "react-native";
 import {
   ActivityIndicator,
   Card,
@@ -52,13 +52,45 @@ const STATUS_COLOR: Record<OrderStatus, string> = {
   PAYMENT_SETTLED: "#6A1B9A",
   DELIVERED_TO_CUSTOMER: "#283593",
   COMPLETED: "#1B5E20",
+  CANCELLED: "#B71C1C",
 };
+
+type PayFilter = "all" | "unpaid" | "partial" | "settled";
+
+const PAY_FILTERS: ReadonlyArray<{ key: PayFilter; label: string }> = [
+  { key: "all", label: "All" },
+  { key: "unpaid", label: "Unpaid" },
+  { key: "partial", label: "Partial" },
+  { key: "settled", label: "Paid" },
+];
 
 export function InvoiceListScreen({ onCreate, onOpenDetail, emptyHint }: Props) {
   const profile = useSession((s) => s.profile);
   const [rows, setRows] = useState<InvoiceRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [payFilter, setPayFilter] = useState<PayFilter>("all");
+
+  // Per-payment-status counts. Cancelled bills are voided, so they're
+  // excluded from the unpaid/partial/paid tallies (they only appear under
+  // "All", struck-through) — a cancelled bill is not money owed.
+  const counts = useMemo(() => {
+    const c = { all: rows.length, unpaid: 0, partial: 0, settled: 0 };
+    for (const r of rows) {
+      if (r.status === "CANCELLED") continue;
+      if (r.paymentStatus === "unpaid") c.unpaid += 1;
+      else if (r.paymentStatus === "partial") c.partial += 1;
+      else if (r.paymentStatus === "settled") c.settled += 1;
+    }
+    return c;
+  }, [rows]);
+
+  const visibleRows = useMemo(() => {
+    if (payFilter === "all") return rows;
+    return rows.filter(
+      (r) => r.status !== "CANCELLED" && r.paymentStatus === payFilter
+    );
+  }, [rows, payFilter]);
 
   useEffect(() => {
     if (!profile) return;
@@ -91,15 +123,36 @@ export function InvoiceListScreen({ onCreate, onOpenDetail, emptyHint }: Props) 
 
   return (
     <View style={styles.flex}>
+      <View style={styles.filterBar}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={styles.filterRow}>
+            {PAY_FILTERS.map((f) => (
+              <Chip
+                key={f.key}
+                compact
+                selected={payFilter === f.key}
+                showSelectedCheck={false}
+                onPress={() => setPayFilter(f.key)}
+                style={payFilter === f.key ? styles.chipActive : undefined}
+              >
+                {f.label} ({counts[f.key]})
+              </Chip>
+            ))}
+          </View>
+        </ScrollView>
+      </View>
       <FlatList
-        data={rows}
+        data={visibleRows}
         keyExtractor={(r) => r.invoiceId}
         contentContainerStyle={styles.list}
         ListEmptyComponent={
           <Card>
             <Card.Content>
               <Text>
-                {error ?? emptyHint ?? "No invoices yet."}
+                {error ??
+                  (payFilter === "all"
+                    ? emptyHint ?? "No invoices yet."
+                    : `No ${payFilter === "settled" ? "paid" : payFilter} invoices.`)}
               </Text>
             </Card.Content>
           </Card>
@@ -114,7 +167,12 @@ export function InvoiceListScreen({ onCreate, onOpenDetail, emptyHint }: Props) 
                     {item.customerName}
                   </Text>
                 </View>
-                <Text variant="titleSmall">{formatINR(item.totalAmount)}</Text>
+                <Text
+                  variant="titleSmall"
+                  style={item.status === "CANCELLED" ? styles.cancelledAmount : undefined}
+                >
+                  {formatINR(item.totalAmount)}
+                </Text>
               </View>
               <View style={styles.chips}>
                 <Chip
@@ -206,10 +264,18 @@ function toRow(
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   loading: { flex: 1, alignItems: "center", justifyContent: "center" },
+  filterBar: { paddingHorizontal: 16, paddingTop: 12 },
+  filterRow: { flexDirection: "row", gap: 8 },
+  chipActive: { backgroundColor: "#D7E3FF" },
   list: { padding: 16, gap: 12, paddingBottom: 96 },
   row: {},
   rowTop: { flexDirection: "row", alignItems: "center" },
   muted: { opacity: 0.7 },
+  cancelledAmount: {
+    textDecorationLine: "line-through",
+    color: "#B71C1C",
+    opacity: 0.7,
+  },
   chips: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 },
   fab: { position: "absolute", right: 16, bottom: 24 },
 });

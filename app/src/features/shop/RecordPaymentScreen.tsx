@@ -116,9 +116,12 @@ export function RecordPaymentScreen() {
       setSubmitErr("Only shop owners can record payments.");
       return;
     }
-    if (invoice.status !== "RECEIVED_AT_SHOP") {
+    if (
+      invoice.status !== "RECEIVED_AT_SHOP" &&
+      invoice.status !== "DELIVERED_TO_CUSTOMER"
+    ) {
       setSubmitErr(
-        `Payment can only be recorded after the goods are returned to your shop. Current status: ${invoice.status}.`
+        `Payment can only be recorded once the order is at your shop or delivered. Current status: ${invoice.status}.`
       );
       return;
     }
@@ -178,10 +181,13 @@ export function RecordPaymentScreen() {
   }
 
   const alreadySettled = invoice.paymentStatus === "settled";
-  // Partial-payment loop and the T11 closing transition both require
-  // status == RECEIVED_AT_SHOP. Surfacing this as a precondition keeps the
-  // user from typing into a doomed form and seeing a raw permission-denied.
-  const canTakePayment = invoice.status === "RECEIVED_AT_SHOP";
+  // Payment can be collected once the order is back at the shop
+  // (RECEIVED_AT_SHOP, pay-first back-compat) or after it's been handed to
+  // the customer (DELIVERED_TO_CUSTOMER, v3 deliver-first). Surfacing this as
+  // a precondition keeps the user from typing into a doomed form.
+  const canTakePayment =
+    invoice.status === "RECEIVED_AT_SHOP" ||
+    invoice.status === "DELIVERED_TO_CUSTOMER";
 
   return (
     <KeyboardAvoidingView

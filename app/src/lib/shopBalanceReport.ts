@@ -147,7 +147,11 @@ async function loadInvoices({
   const rows: InvoiceDoc[] = [];
   for (const d of snap.docs) {
     const parsed = InvoiceDocSchema.safeParse(d.data());
-    if (parsed.success) rows.push(parsed.data);
+    // Cancelled bills are voided records — they never count toward a
+    // shop's billed total, commission, or platform-payable balance.
+    if (parsed.success && parsed.data.status !== "CANCELLED") {
+      rows.push(parsed.data);
+    }
   }
   return { rows, truncated: snap.size === INVOICE_CAP };
 }

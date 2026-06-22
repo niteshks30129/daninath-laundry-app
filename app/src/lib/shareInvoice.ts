@@ -54,12 +54,11 @@ function lushLogoFragment(images: InvoicePdfImages): string {
 
 function watermarkCss(images: InvoicePdfImages): string {
   if (!images.nayraWatermark) return "";
-  // `position: fixed` + body::before makes the watermark repeat on every
-  // page when Chrome's print engine paginates. opacity ≈ 0.06 keeps it
-  // visible but never interferes with readability of text.
+  // Real element (not body::before) so that expo-print's WebView renderer
+  // reliably renders the watermark. position:fixed repeats it on every
+  // page when the PDF engine paginates. opacity ≈ 0.06 keeps it faint.
   return `
-    body::before {
-      content: "";
+    .watermark {
       position: fixed;
       top: 50%;
       left: 50%;
@@ -269,6 +268,7 @@ function buildRetailInvoiceHtml(invoice: InvoiceDoc, ctx: BuildContext): string 
 <style>${BASE_CSS}${watermarkCss(ctx.images)}</style>
 </head>
 <body>
+  ${ctx.images.nayraWatermark ? '<div class="watermark"></div>' : ""}
   <div class="content">
     <div class="header">
       <div>${lushLogoFragment(ctx.images)}</div>
@@ -406,6 +406,7 @@ function buildGstInvoiceHtml(invoice: InvoiceDoc, ctx: BuildContext): string {
 </style>
 </head>
 <body>
+  ${ctx.images.nayraWatermark ? '<div class="watermark"></div>' : ""}
   <div class="content">
     <div class="header">
       <div>

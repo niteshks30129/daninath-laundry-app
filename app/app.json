@@ -2,7 +2,7 @@
   "expo": {
     "name": "Lush-Linen",
     "slug": "daninath-laundary-app",
-    "version": "0.2.6",
+    "version": "0.3.5",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "scheme": "lushlinen",
@@ -15,7 +15,7 @@
     ],
     "android": {
       "package": "com.daninath.laundry",
-      "versionCode": 9,
+      "versionCode": 18,
       "googleServicesFile": "./google-services.json",
       "permissions": [
         "POST_NOTIFICATIONS",

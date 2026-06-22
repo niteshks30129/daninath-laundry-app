@@ -11,6 +11,7 @@ import {
   Button,
   Card,
   Checkbox,
+  Chip,
   Divider,
   HelperText,
   Snackbar,
@@ -20,6 +21,7 @@ import {
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import firestore from "@react-native-firebase/firestore";
+import { EmployeeDocSchema, type EmployeeDoc } from "@laundry/shared";
 import { useSession } from "@/store/session";
 import { recordRemittance } from "@/lib/recordRemittance";
 import { formatINR, round2 } from "@/lib/money";
@@ -52,6 +54,13 @@ export function DepositAtPlantScreen() {
   const [amount, setAmount] = useState("");
   const [shortfallAck, setShortfallAck] = useState(false);
   const [remarks, setRemarks] = useState("");
+  /**
+   * Recipient of the deposit:
+   *   - null  → "Plant general" (existing pickup→platform flow).
+   *   - non-null → a specific plant_cashier employee at this plant.
+   */
+  const [pickedCashier, setPickedCashier] = useState<EmployeeDoc | null>(null);
+  const [cashiers, setCashiers] = useState<EmployeeDoc[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -114,7 +123,9 @@ export function DepositAtPlantScreen() {
     return unsub;
   }, [uid]);
 
-  /* -------- pickup→platform deposits I've already made -------- */
+  /* -------- pickup→platform AND pickup→cashier deposits I've already
+   *           made (so we hide already-deposited hand-overs from the
+   *           "pending" list, regardless of which recipient I chose). */
   useEffect(() => {
     if (!uid) return;
     const unsub = firestore()
@@ -125,7 +136,7 @@ export function DepositAtPlantScreen() {
           const ids = new Set<string>();
           for (const d of snap.docs) {
             const v = d.data();
-            if (v.toRole !== "platform") continue;
+            if (v.toRole !== "platform" && v.toRole !== "cashier") continue;
             const list = v.appliesTo?.invoiceIds;
             if (Array.isArray(list)) {
               for (const id of list) if (typeof id === "string") ids.add(id);
@@ -137,6 +148,29 @@ export function DepositAtPlantScreen() {
       );
     return unsub;
   }, [uid]);
+
+  /* -------- active plant_cashier employees at MY plant (the dropdown
+   *           the pickup boy picks from). Empty list = "no cashier
+   *           configured", we just hide the picker and default to
+   *           Plant-general. */
+  useEffect(() => {
+    if (!homePlantId) return;
+    const unsub = firestore()
+      .collection("employees")
+      .where("role", "==", "plant_cashier")
+      .where("plantId", "==", homePlantId)
+      .onSnapshot(
+        (snap) => {
+          setCashiers(
+            snap.docs
+              .map((d) => EmployeeDocSchema.safeParse(d.data()))
+              .flatMap((p) => (p.success && p.data.isActive ? [p.data] : [])),
+          );
+        },
+        () => setCashiers([]),
+      );
+    return unsub;
+  }, [homePlantId]);
 
   /* -------- derived: which received remittances are still available -------- */
   const available = useMemo(
@@ -216,11 +250,26 @@ export function DepositAtPlantScreen() {
     setSubmitting(true);
     setError(null);
     try {
+      // Recipient branch: cashier override ↔ plant default. The schema
+      // requires cashierEmployeeId + cashierName + plantId together when
+      // toRole === "cashier".
+      const recipient = pickedCashier
+        ? ({
+            toRole: "cashier" as const,
+            ...(pickedCashier.linkedUid ? { toUid: pickedCashier.linkedUid } : {}),
+            cashierEmployeeId: pickedCashier.employeeId,
+            cashierName: pickedCashier.name,
+            ...(pickedCashier.linkedUid
+              ? { cashierUid: pickedCashier.linkedUid }
+              : {}),
+          })
+        : ({ toRole: "platform" as const });
+
       await recordRemittance({
         caller: { uid: profile.uid, role: "pickup", name: profile.name },
         fromRole: "pickup",
         fromName: profile.name,
-        toRole: "platform",
+        ...recipient,
         amount: amountNumber,
         method: "cash",
         appliesTo: { invoiceIds },
@@ -229,7 +278,11 @@ export function DepositAtPlantScreen() {
         ...(shortfall > 0 ? { shortfall } : {}),
         ...(remarks.trim() ? { remarks: remarks.trim() } : {}),
       });
-      setSuccess(`Deposited ${formatINR(amountNumber)} at plant`);
+      setSuccess(
+        pickedCashier
+          ? `Deposited ${formatINR(amountNumber)} with ${pickedCashier.name}`
+          : `Deposited ${formatINR(amountNumber)} at plant`,
+      );
       setPicked(new Set());
       setRemarks("");
       setShortfallAck(false);
@@ -328,6 +381,47 @@ export function DepositAtPlantScreen() {
           </Card.Content>
         </Card>
 
+        {available.length > 0 && cashiers.length > 0 ? (
+          <Card>
+            <Card.Title
+              title="Kis ko jama karna hai?"
+              subtitle="Plant ya cashier — physical custody ke hisaab se chunein."
+            />
+            <Card.Content style={{ gap: 8 }}>
+              <View style={styles.chips}>
+                <Chip
+                  selected={pickedCashier === null}
+                  onPress={() => setPickedCashier(null)}
+                  compact
+                  icon={pickedCashier === null ? "check" : "factory"}
+                >
+                  Plant general
+                </Chip>
+                {cashiers.map((c) => (
+                  <Chip
+                    key={c.employeeId}
+                    selected={pickedCashier?.employeeId === c.employeeId}
+                    onPress={() => setPickedCashier(c)}
+                    compact
+                    icon={
+                      pickedCashier?.employeeId === c.employeeId
+                        ? "check"
+                        : "account-cash"
+                    }
+                  >
+                    {c.name}
+                  </Chip>
+                ))}
+              </View>
+              <Text variant="bodySmall" style={styles.muted}>
+                {pickedCashier
+                  ? `${pickedCashier.name} ke paas cash physically rahegi; woh baad me plant ko handover karenge. Accounting me platform-receivable count hota rahega.`
+                  : `Cash plant manager / supervisor ko directly de rahe ho. Plant ke 'Cash received' me turant dikhega.`}
+              </Text>
+            </Card.Content>
+          </Card>
+        ) : null}
+
         {available.length > 0 ? (
           <Card>
             <Card.Title title="Deposit confirm" />
@@ -338,6 +432,14 @@ export function DepositAtPlantScreen() {
                   {formatINR(expectedTotal)}
                 </Text>
               </View>
+              {pickedCashier ? (
+                <View style={styles.kvRow}>
+                  <Text style={styles.kvLabel}>Deposit to</Text>
+                  <Text style={{ flex: 1, textAlign: "right" }}>
+                    {pickedCashier.name} (cashier)
+                  </Text>
+                </View>
+              ) : null}
               <TextInput
                 label="Cash deposit amount"
                 value={amount}
@@ -397,7 +499,9 @@ export function DepositAtPlantScreen() {
                   (shortfall > 0 && !shortfallAck)
                 }
               >
-                Deposit {formatINR(amountNumber || 0)} at plant
+                {pickedCashier
+                  ? `Deposit ${formatINR(amountNumber || 0)} with ${pickedCashier.name}`
+                  : `Deposit ${formatINR(amountNumber || 0)} at plant`}
               </Button>
             </Card.Content>
           </Card>
@@ -430,6 +534,7 @@ const styles = StyleSheet.create({
   amountCol: { fontWeight: "700", minWidth: 100, textAlign: "right" },
   kvRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   kvLabel: { width: 140, opacity: 0.7 },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   shortfallBox: {
     backgroundColor: "#FFF7E6",
     borderRadius: 8,

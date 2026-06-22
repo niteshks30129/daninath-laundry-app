@@ -59,6 +59,11 @@ export async function recordRemittance(
       ...(parsed.shopName ? { shopName: parsed.shopName } : {}),
       ...(parsed.plantId ? { plantId: parsed.plantId } : {}),
       ...(parsed.plantName ? { plantName: parsed.plantName } : {}),
+      ...(parsed.cashierEmployeeId
+        ? { cashierEmployeeId: parsed.cashierEmployeeId }
+        : {}),
+      ...(parsed.cashierName ? { cashierName: parsed.cashierName } : {}),
+      ...(parsed.cashierUid ? { cashierUid: parsed.cashierUid } : {}),
       ...(parsed.shortfall !== undefined ? { shortfall: round2(parsed.shortfall) } : {}),
       ...(parsed.remarks ? { remarks: parsed.remarks } : {}),
       byUid: caller.uid,

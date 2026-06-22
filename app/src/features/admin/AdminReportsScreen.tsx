@@ -36,6 +36,7 @@ import {
   rollupInvoices,
   toCsv,
 } from "@/lib/reports";
+import { shareInvoiceReportPdf } from "@/lib/shareReport";
 import { formatINR } from "@/lib/money";
 
 const ALL_STATUSES = OrderStatusSchema.options;
@@ -192,17 +193,47 @@ export function AdminReportsScreen() {
     void fetchFirst();
   }, [fetchFirst]);
 
-  const rollup = useMemo(() => rollupInvoices(rows), [rows]);
+  // Cancelled bills are voided records — they must never inflate sales
+  // totals. We keep them visible ONLY when the admin explicitly filters by
+  // Status = CANCELLED (that view doubles as the "cancelled invoices"
+  // report). In every other view they're dropped from totals, list & export.
+  const includeCancelled =
+    dimension.kind === "status" && dimension.status === "CANCELLED";
+  const effectiveRows = useMemo(
+    () =>
+      includeCancelled
+        ? rows
+        : rows.filter((r) => r.invoice.status !== "CANCELLED"),
+    [rows, includeCancelled]
+  );
+
+  const rollup = useMemo(() => rollupInvoices(effectiveRows), [effectiveRows]);
+
+  const reportTitle = includeCancelled
+    ? "Cancelled Invoices Report"
+    : "Invoice Report";
+  const rangeLabel =
+    RANGE_PRESETS.find((p) => p.key === rangeKey)?.label ?? "All time";
 
   const onShareCsv = useCallback(async () => {
-    if (rows.length === 0) return;
-    const csv = toCsv(rows);
+    if (effectiveRows.length === 0) return;
+    const csv = toCsv(effectiveRows);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     await Share.share({
       title: `daninath-invoices-${stamp}.csv`,
       message: csv,
     });
-  }, [rows]);
+  }, [effectiveRows]);
+
+  const onSharePdf = useCallback(async () => {
+    if (effectiveRows.length === 0) return;
+    await shareInvoiceReportPdf({
+      rows: effectiveRows,
+      rollup,
+      title: reportTitle,
+      rangeLabel,
+    });
+  }, [effectiveRows, rollup, reportTitle, rangeLabel]);
 
   // ---------- render ----------
   return (
@@ -306,14 +337,26 @@ export function AdminReportsScreen() {
         </Card.Content>
       </Card>
 
-      <Button
-        mode="contained-tonal"
-        icon="share-variant"
-        onPress={onShareCsv}
-        disabled={rows.length === 0}
-      >
-        Share CSV ({rows.length} rows)
-      </Button>
+      <View style={styles.shareRow}>
+        <Button
+          mode="contained"
+          icon="file-pdf-box"
+          onPress={onSharePdf}
+          disabled={effectiveRows.length === 0}
+          style={{ flex: 1 }}
+        >
+          Share PDF
+        </Button>
+        <Button
+          mode="contained-tonal"
+          icon="file-delimited"
+          onPress={onShareCsv}
+          disabled={effectiveRows.length === 0}
+          style={{ flex: 1 }}
+        >
+          CSV ({effectiveRows.length})
+        </Button>
+      </View>
 
       {error ? (
         <HelperText type="error" visible>
@@ -327,7 +370,7 @@ export function AdminReportsScreen() {
         </View>
       ) : (
         <FlatList
-          data={rows}
+          data={effectiveRows}
           keyExtractor={(r) => r.invoice.invoiceId}
           scrollEnabled={false}
           contentContainerStyle={{ gap: 8 }}
@@ -429,6 +472,7 @@ const styles = StyleSheet.create({
   container: { padding: 16, gap: 16, paddingBottom: 48 },
   center: { alignItems: "center", justifyContent: "center", padding: 24 },
   chipRow: { flexDirection: "row", gap: 6, flexWrap: "wrap" },
+  shareRow: { flexDirection: "row", gap: 8 },
   rowTop: { flexDirection: "row", alignItems: "center" },
   kvRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   kvLabel: { width: 130, opacity: 0.7 },

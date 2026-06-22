@@ -76,6 +76,20 @@ export function AdminHomeScreen() {
           onPress: () => nav.navigate("EditOrgProfile"),
         },
         {
+          label: "Clients",
+          icon: "domain",
+          description:
+            "Corporate client directory — quotation / invoice ke liye reuse.",
+          onPress: () => nav.navigate("ClientsList"),
+        },
+        {
+          label: "Quotations & invoices",
+          icon: "file-document-multiple",
+          description:
+            "Nyara umbrella: Laundry / Pest / Housekeeping / Garden / Manpower / Misc — PDF + share.",
+          onPress: () => nav.navigate("QuotationsList"),
+        },
+        {
           label: "Manage shops",
           icon: "store",
           description: "Create shops, edit commission rules.",

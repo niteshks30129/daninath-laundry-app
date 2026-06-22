@@ -64,6 +64,9 @@ interface Counts {
   partial: number;
   settled: number;
   outstandingFromCustomers: number;
+  /** Cancelled bills in period — shown separately, never in sale/payable. */
+  cancelledCount: number;
+  cancelledAmount: number;
 }
 
 const INVOICE_CAP = 2000;
@@ -276,6 +279,31 @@ export function ShopDashboardScreen() {
               />
             </Card.Content>
           </Card>
+
+          {/* Cancelled bills — shown separately, NOT part of any sale or
+              platform-payable figure above. */}
+          {(counts?.cancelledCount ?? 0) > 0 ? (
+            <Card style={styles.cancelledCard}>
+              <Card.Title
+                title="Cancelled bills"
+                titleStyle={styles.cancelledTitle}
+              />
+              <Card.Content style={{ gap: 6 }}>
+                <Row
+                  label="Cancelled invoices"
+                  value={String(counts?.cancelledCount ?? 0)}
+                />
+                <Row
+                  label="Cancelled amount"
+                  value={formatINR(counts?.cancelledAmount ?? 0)}
+                />
+                <HelperText type="info" visible style={{ paddingHorizontal: 0 }}>
+                  Ye amount upar ke sale / total aur platform payable mein
+                  shaamil nahi hai.
+                </HelperText>
+              </Card.Content>
+            </Card>
+          ) : null}
         </>
       )}
     </ScrollView>
@@ -323,8 +351,17 @@ function countByStatus(invs: InvoiceDoc[]): Counts {
     partial: 0,
     settled: 0,
     outstandingFromCustomers: 0,
+    cancelledCount: 0,
+    cancelledAmount: 0,
   };
   for (const inv of invs) {
+    // Cancelled bills are voided — kept OUT of every sale/payable figure.
+    // We tally them separately so the shop can still see what was cancelled.
+    if (inv.status === "CANCELLED") {
+      c.cancelledCount += 1;
+      c.cancelledAmount += inv.totalAmount;
+      continue;
+    }
     if (IN_TRANSIT_STATUSES.has(inv.status)) c.inTransit += 1;
     else if (AT_SHOP_STATUSES.has(inv.status)) c.atShop += 1;
     else if (DELIVERED_STATUSES.has(inv.status)) c.delivered += 1;
@@ -333,9 +370,17 @@ function countByStatus(invs: InvoiceDoc[]): Counts {
     else if (inv.paymentStatus === "partial") c.partial += 1;
     else if (inv.paymentStatus === "settled") c.settled += 1;
 
-    c.outstandingFromCustomers += Math.max(0, inv.totalAmount - inv.amountPaid);
+    // Customer dues = money owed for orders the customer has ALREADY
+    // received (deliver-first udhaar) or that were closed with a balance.
+    // Work still in transit / at the plant / at the shop isn't a due yet —
+    // under deliver-first amountPaid stays 0 until delivery, so counting
+    // those would massively overstate real dues.
+    if (DELIVERED_STATUSES.has(inv.status)) {
+      c.outstandingFromCustomers += Math.max(0, inv.totalAmount - inv.amountPaid);
+    }
   }
   c.outstandingFromCustomers = round2(c.outstandingFromCustomers);
+  c.cancelledAmount = round2(c.cancelledAmount);
   return c;
 }
 
@@ -380,4 +425,6 @@ const styles = StyleSheet.create({
   chipCleared: { backgroundColor: "#E1F5E5" },
   kvRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   kvLabel: { width: 200, opacity: 0.7 },
+  cancelledCard: { backgroundColor: "#FDECEA" },
+  cancelledTitle: { color: "#B71C1C" },
 });

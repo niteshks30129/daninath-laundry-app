@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -44,6 +45,13 @@ import { useRateCard } from "@/store/rateCard";
 import { createInvoice } from "@/lib/createInvoice";
 import { previewInvoice, formatINR } from "@/lib/money";
 import { useOrgProfile } from "@/store/orgProfile";
+import {
+  listRecentCustomers,
+  saveCustomer,
+  searchCustomers,
+  type SaveCustomerInput,
+} from "@/lib/customerService";
+import type { CustomerDoc } from "@laundry/shared";
 import type { ShopStackParamList } from "@/navigation/ShopStack";
 
 const GST_RATES: ReadonlyArray<GstRate> = [0, 5, 12, 18, 28];
@@ -97,6 +105,10 @@ export function CreateInvoiceScreen() {
   const [gstRate, setGstRate] = useState<GstRate>(18);
 
   const [pickerOpenFor, setPickerOpenFor] = useState<number | null>(null);
+
+  // ---------- saved-customer picker ----------
+  const [custPickerOpen, setCustPickerOpen] = useState(false);
+  const [savedCustomerName, setSavedCustomerName] = useState<string | null>(null); // name of selected saved customer
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -187,6 +199,45 @@ export function CreateInvoiceScreen() {
     setPickerOpenFor(null);
   };
 
+  /** Auto-fill form when a saved customer is selected from the picker. */
+  const onSelectSavedCustomer = useCallback((c: CustomerDoc) => {
+    setCustomerName(c.name);
+    setCustomerPhone(c.phone);
+    setCustomerAddress(c.address ?? "");
+    setSavedCustomerName(c.name);
+    setCustPickerOpen(false);
+  }, []);
+
+  /** After creating an invoice for a NEW customer, offer to save them. */
+  const offerSaveCustomer = useCallback((shopId: string, uid: string) => {
+    const name = customerName.trim();
+    const phone = customerPhone.trim();
+    if (!name || !phone || savedCustomerName) return; // already saved or fields empty
+    Alert.alert(
+      "Customer save karein?",
+      `"${name}" ko apni customer list mein save karein taki agli baar jaldi select kar sakein?`,
+      [
+        { text: "Nahi", style: "cancel" },
+        {
+          text: "Haan, Save karo",
+          onPress: async () => {
+            try {
+              await saveCustomer({
+                name,
+                phone,
+                address: customerAddress.trim() || undefined,
+                shopId,
+                callerUid: uid,
+              } as SaveCustomerInput);
+            } catch {
+              // best-effort — don't block the user if saving fails
+            }
+          },
+        },
+      ]
+    );
+  }, [customerName, customerPhone, customerAddress, savedCustomerName]);
+
   const onSubmit = async () => {
     if (!profile || !shop) return;
     if (profile.role !== "shop") {
@@ -235,6 +286,7 @@ export function CreateInvoiceScreen() {
         input: parsed.data,
       });
       setSuccess(`Created ${result.invoiceNumber}`);
+      offerSaveCustomer(shop.shopId, profile.uid);
       setTimeout(() => nav.goBack(), 600);
     } catch (e) {
       setServerError(e instanceof Error ? e.message : String(e));
@@ -274,11 +326,32 @@ export function CreateInvoiceScreen() {
         <Card>
           <Card.Title title={shop.name} subtitle={`Code: ${shop.code}`} />
           <Card.Content style={{ gap: 12 }}>
-            <Text variant="titleMedium">Customer</Text>
+            {/* Customer section header with saved-contacts picker button */}
+            <View style={styles.custHeader}>
+              <Text variant="titleMedium" style={styles.flex1}>Customer</Text>
+              <Button
+                compact
+                mode="outlined"
+                icon="account-search"
+                onPress={() => setCustPickerOpen(true)}
+                disabled={submitting}
+              >
+                Saved contacts
+              </Button>
+            </View>
+            {savedCustomerName ? (
+              <Chip
+                icon="account-check"
+                onClose={() => setSavedCustomerName(null)}
+                compact
+              >
+                {savedCustomerName}
+              </Chip>
+            ) : null}
             <TextInput
               label="Name"
               value={customerName}
-              onChangeText={setCustomerName}
+              onChangeText={(v) => { setCustomerName(v); setSavedCustomerName(null); }}
               mode="outlined"
               error={!!errors["customer.name"]}
               disabled={submitting}
@@ -289,7 +362,7 @@ export function CreateInvoiceScreen() {
             <TextInput
               label="Phone"
               value={customerPhone}
-              onChangeText={setCustomerPhone}
+              onChangeText={(v) => { setCustomerPhone(v); setSavedCustomerName(null); }}
               keyboardType="phone-pad"
               mode="outlined"
               error={!!errors["customer.phone"]}
@@ -556,6 +629,13 @@ export function CreateInvoiceScreen() {
         {success ?? ""}
       </Snackbar>
 
+      <CustomerPickerModal
+        open={custPickerOpen}
+        onDismiss={() => setCustPickerOpen(false)}
+        onSelect={onSelectSavedCustomer}
+        shopId={shop.shopId}
+      />
+
       <CatalogPickerModal
         open={pickerOpenFor !== null}
         onDismiss={() => setPickerOpenFor(null)}
@@ -563,6 +643,97 @@ export function CreateInvoiceScreen() {
         catalog={catalog}
       />
     </KeyboardAvoidingView>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Customer picker modal                                                       */
+/* -------------------------------------------------------------------------- */
+
+interface CustomerPickerProps {
+  open: boolean;
+  onDismiss: () => void;
+  onSelect: (c: CustomerDoc) => void;
+  shopId: string;
+}
+
+function CustomerPickerModal({ open, onDismiss, onSelect, shopId }: CustomerPickerProps) {
+  const [query, setQuery] = useState("");
+  const [customers, setCustomers] = useState<CustomerDoc[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  // Load recent customers when the modal opens.
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    listRecentCustomers(shopId)
+      .then(setCustomers)
+      .catch((e) => console.warn("[customers] listRecent failed:", e))
+      .finally(() => setLoading(false));
+  }, [open, shopId]);
+
+  // Search as the user types (debounce-lite: fire on every change).
+  useEffect(() => {
+    if (!open) return;
+    if (!query.trim()) {
+      listRecentCustomers(shopId)
+        .then(setCustomers)
+        .catch((e) => console.warn("[customers] listRecent failed:", e));
+      return;
+    }
+    setLoading(true);
+    searchCustomers(shopId, query)
+      .then(setCustomers)
+      .catch((e) => console.warn("[customers] search failed:", e))
+      .finally(() => setLoading(false));
+  }, [query, open, shopId]);
+
+  return (
+    <Portal>
+      <Modal
+        visible={open}
+        onDismiss={onDismiss}
+        contentContainerStyle={styles.modal}
+      >
+        <Text variant="titleMedium" style={{ marginBottom: 8 }}>
+          Saved Contacts
+        </Text>
+        <Searchbar
+          placeholder="Name ya phone se search karein"
+          value={query}
+          onChangeText={setQuery}
+          style={{ marginBottom: 8 }}
+        />
+        {loading ? (
+          <ActivityIndicator style={{ marginVertical: 24 }} />
+        ) : customers.length === 0 ? (
+          <Text style={{ marginTop: 16, opacity: 0.6 }}>
+            {query.trim() ? "Koi customer nahi mila." : "Abhi tak koi customer save nahi kiya."}
+          </Text>
+        ) : (
+          <ScrollView style={styles.pickerScroll} keyboardShouldPersistTaps="handled">
+            {customers.map((c) => (
+              <TouchableRipple
+                key={c.customerId}
+                onPress={() => onSelect(c)}
+                style={styles.pickRow}
+              >
+                <View style={styles.pickRowInner}>
+                  <Text variant="bodyMedium">{c.name}</Text>
+                  <Text variant="bodySmall" style={styles.muted}>
+                    {c.phone}
+                    {c.address ? ` · ${c.address}` : ""}
+                  </Text>
+                </View>
+              </TouchableRipple>
+            ))}
+          </ScrollView>
+        )}
+        <Button mode="text" onPress={onDismiss} style={{ marginTop: 8 }}>
+          Cancel
+        </Button>
+      </Modal>
+    </Portal>
   );
 }
 
@@ -743,4 +914,5 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   muted: { opacity: 0.65 },
+  custHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
 });

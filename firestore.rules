@@ -170,6 +170,10 @@ service cloud.firestore {
     // transaction). Shop role can only touch the counter for their own
     // shop; admin can touch any. This prevents one shop's owner from
     // poisoning another shop's sequence.
+    //
+    // /counters/quotation_{brand} is the per-brand quotation sequence for
+    // Nyara Solutions umbrella brands (NC / PC / LL / HC / PT). Admin-only
+    // — quotations are an admin feature.
     function counterScopedToCaller(counterId) {
       return isAdmin()
         || (isShop() && counterId == 'invoice_' + caller().shopId);
@@ -293,6 +297,12 @@ service cloud.firestore {
         (from == 'IN_TRANSIT_TO_SHOP' && to == 'RECEIVED_AT_SHOP'
           && (amShopOwner || amAdmin)
         ) ||
+        // v3 deliver-first: hand the order to the customer before any
+        // payment (udhaar allowed). Payment is then recorded via paymentLoop.
+        (from == 'RECEIVED_AT_SHOP' && to == 'DELIVERED_TO_CUSTOMER'
+          && (amShopOwner || amAdmin)
+        ) ||
+        // Back-compat (v2 pay-first): closing payment settles before delivery.
         (from == 'RECEIVED_AT_SHOP' && to == 'PAYMENT_SETTLED'
           && (amShopOwner || amAdmin)
           && req.amountPaid == req.totalAmount
@@ -301,32 +311,45 @@ service cloud.firestore {
         (from == 'PAYMENT_SETTLED' && to == 'DELIVERED_TO_CUSTOMER'
           && (amShopOwner || amAdmin)
         ) ||
+        // Close — allowed even with an outstanding balance (udhaar).
         (from == 'DELIVERED_TO_CUSTOMER' && to == 'COMPLETED'
           && (amShopOwner || amAdmin)
+        ) ||
+        // Admin-only emergency cancel — only before any physical handover.
+        (to == 'CANCELLED'
+          && (from == 'CREATED' || from == 'AWAITING_PICKUP')
+          && amAdmin
         )
       );
     }
 
-    // Partial payments cycle while status stays at RECEIVED_AT_SHOP.
-    // amountPaid strictly increases; total stays under the customer-
-    // facing totalAmount (commission is settled out-of-band between
-    // shop and platform and never reduces what the customer pays);
-    // paymentStatus must read 'partial' (the settled transition above
-    // handles the closing call).
-    function partialPaymentLoop() {
+    // Payment recording without changing the order status. amountPaid
+    // strictly increases and stays <= the customer-facing totalAmount
+    // (commission is settled out-of-band between shop and platform and never
+    // reduces what the customer pays).
+    //
+    //   - RECEIVED_AT_SHOP: partial only. The pay-first closing call routes
+    //     through validTransition() -> PAYMENT_SETTLED (back-compat).
+    //   - DELIVERED_TO_CUSTOMER (v3 deliver-first): partial AND the closing
+    //     'settled' payment both stay in this state — no status change.
+    function paymentLoop() {
       let inv = resource.data;
       let req = request.resource.data;
       let u = caller();
       let amAdmin     = u.isActive == true && u.role == 'admin';
       let amShopOwner = u.isActive == true && u.role == 'shop'
                         && u.shopId == inv.shopId;
-      return inv.status == 'RECEIVED_AT_SHOP'
-        && req.status == 'RECEIVED_AT_SHOP'
-        && (amShopOwner || amAdmin)
+      return (amShopOwner || amAdmin)
+        && req.status == inv.status
+        && (inv.status == 'RECEIVED_AT_SHOP' || inv.status == 'DELIVERED_TO_CUSTOMER')
         && req.amountPaid is number
         && req.amountPaid > inv.amountPaid
-        && req.amountPaid < req.totalAmount
-        && req.paymentStatus == 'partial';
+        && req.amountPaid <= req.totalAmount
+        && (
+          (req.amountPaid < req.totalAmount && req.paymentStatus == 'partial')
+          || (req.amountPaid == req.totalAmount && req.paymentStatus == 'settled'
+              && inv.status == 'DELIVERED_TO_CUSTOMER')
+        );
     }
 
     match /invoices/{invoiceId} {
@@ -360,7 +383,7 @@ service cloud.firestore {
       allow update: if invoiceLockedFieldsUnchanged()
         && pickupAssignmentOk()
         && plantAssignmentOk()
-        && (validTransition() || partialPaymentLoop());
+        && (validTransition() || paymentLoop());
 
       // Never delete invoices.
       allow delete: if false;
@@ -432,6 +455,130 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // ---------- quotations (Module 8 — Nyara Solutions umbrella) ----------
+    // /quotations/{quotationId} — admin-only quotes / bills-of-supply for
+    // Nature Craft, Nyara Pest Control, Lush-Linen, House Cleaning, and
+    // Painting. One brand per doc; brand-specific counter at
+    // /counters/quotation_{brand} drives the human-readable number.
+    // No subcollection (payment history is collapsed into receivedAmount
+    // on the parent doc; future modules can switch to a payments subcoll).
+    match /quotations/{quotationId} {
+      function validServiceCategory(c) {
+        return c in [
+          'laundry', 'pest-control', 'housekeeping',
+          'gardening', 'manpower', 'miscellaneous'
+        ];
+      }
+      function validQuoteDocType(t) {
+        return t in ['quotation', 'invoice'];
+      }
+      function validQuotePaymentStatus(s) {
+        return s in ['unpaid', 'partial', 'paid'];
+      }
+
+      allow read: if isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.quotationId == quotationId
+        && validServiceCategory(request.resource.data.category)
+        && validQuoteDocType(request.resource.data.docType)
+        && validQuotePaymentStatus(request.resource.data.paymentStatus)
+        && request.resource.data.quotationNumber is string
+        && request.resource.data.quotationNumber.size() > 0
+        && request.resource.data.items is list
+        && request.resource.data.items.size() >= 1
+        && request.resource.data.grandTotal is number
+        && request.resource.data.grandTotal >= 0
+        && request.resource.data.receivedAmount is number
+        && request.resource.data.receivedAmount >= 0
+        && request.resource.data.balance is number
+        && request.resource.data.balance >= 0
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is number;
+
+      // Updates are constrained: category / number / createdBy / createdAt
+      // are locked once issued. paymentStatus, receivedAmount, balance,
+      // docType (quotation → invoice promotion), terms, notes may evolve.
+      allow update: if isAdmin()
+        && request.resource.data.quotationId == resource.data.quotationId
+        && request.resource.data.category == resource.data.category
+        && request.resource.data.quotationNumber == resource.data.quotationNumber
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && validQuoteDocType(request.resource.data.docType)
+        && validQuotePaymentStatus(request.resource.data.paymentStatus)
+        && request.resource.data.grandTotal is number
+        && request.resource.data.grandTotal >= 0
+        && request.resource.data.receivedAmount is number
+        && request.resource.data.receivedAmount >= 0
+        && request.resource.data.balance is number
+        && request.resource.data.balance >= 0;
+
+      // Soft retention — quotations are admin-only paperwork; never delete.
+      allow delete: if false;
+    }
+
+    // ---------- corporate clients (Module 8) ----------
+    // /clients/{clientId} — admin-managed directory of corporate billing
+    // parties (companies / individuals that buy services from Nyara
+    // Solutions). Reused on quotations + invoices. Soft-delete via
+    // isActive; hard delete admin-only.
+    match /clients/{clientId} {
+      allow read: if isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.clientId == clientId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.mobile is string
+        && request.resource.data.mobile.size() > 0
+        && request.resource.data.isActive is bool
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is number;
+
+      allow update: if isAdmin()
+        && request.resource.data.clientId == resource.data.clientId
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.mobile is string
+        && request.resource.data.mobile.size() > 0;
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------- retail customers directory (Module 9) ----------
+    // /customers/{customerId} — shop-scoped saved customer contacts.
+    // A shop owner can save a customer's name/phone/address so they
+    // don't need to retype details on repeat invoices. Scoped by
+    // lastShopId so each shop only sees its own contacts. Admin can
+    // read and manage all. Hard-delete not allowed (soft-delete via
+    // isActive if needed in future).
+    match /customers/{customerId} {
+      allow read: if isAdmin()
+        || (isShop() && resource.data.lastShopId == caller().shopId);
+
+      allow create: if isShop()
+        && request.resource.data.customerId == customerId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() >= 7
+        && request.resource.data.lastShopId == caller().shopId
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt is number;
+
+      allow update: if isAdmin()
+        || (isShop()
+          && resource.data.lastShopId == caller().shopId
+          && request.resource.data.customerId == resource.data.customerId
+          && request.resource.data.createdBy == resource.data.createdBy
+          && request.resource.data.createdAt == resource.data.createdAt);
+
+      allow delete: if isAdmin();
+    }
+
     // ---------- expenses (Phase 13 — back-office) ----------
     // /expenses/{auto} — admin-only ledger of platform / shop / plant
     // operating expenses. Append-only; the audit log carries who recorded
@@ -478,9 +625,13 @@ service cloud.firestore {
         return isPlant() && caller().plantId == plantId;
       }
       function validEmployeeRole(r) {
+        // plant_cashier added in May 2026 to support the pickup→cashier
+        // dual-deposit flow (see packages/shared/src/collection.ts and
+        // DepositAtPlantScreen). Keep this list in sync with
+        // EmployeeRoleSchema in packages/shared/src/salary.ts.
         return r in [
-          'pickup','plant_manager','plant_supervisor','plant_delivery',
-          'plant_ironing','plant_washing','plant_other',
+          'pickup','plant_manager','plant_supervisor','plant_cashier',
+          'plant_delivery','plant_ironing','plant_washing','plant_other',
           'shop_staff','admin_staff'
         ];
       }
@@ -505,14 +656,24 @@ service cloud.firestore {
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt is number;
 
-      allow update: if (
-          isAdmin()
-          || ('plantId' in resource.data && isManagerOfPlant(resource.data.plantId))
-        )
-        // plantId, role, and createdBy are immutable post-creation.
-        && request.resource.data.plantId == resource.data.plantId
-        && request.resource.data.role == resource.data.role
-        && request.resource.data.createdBy == resource.data.createdBy;
+      // createdBy is always immutable (audit-trail integrity). Beyond that:
+      //   - Admin: full edit access — can re-assign plantId, change role,
+      //     update baseSalary / salaryConfig / name / active toggle. Role
+      //     must still pass `validEmployeeRole` so we don't accept an
+      //     out-of-schema enum.
+      //   - Plant manager: legacy restricted edit — plantId + role stay
+      //     locked to current values; they can still update name /
+      //     baseSalary / isActive on their own plant's employees.
+      allow update: if request.resource.data.createdBy == resource.data.createdBy
+        && (
+          (isAdmin() && validEmployeeRole(request.resource.data.role))
+          || (
+            'plantId' in resource.data
+            && isManagerOfPlant(resource.data.plantId)
+            && request.resource.data.plantId == resource.data.plantId
+            && request.resource.data.role == resource.data.role
+          )
+        );
 
       // Soft-delete only (toggle isActive). Hard delete admin-only.
       allow delete: if isAdmin();
@@ -544,7 +705,11 @@ service cloud.firestore {
           && emp.linkedUid == request.auth.uid;
       }
       function validAttendanceStatus(s) {
-        return s in ['present', 'absent', 'half-day', 'leave'];
+        // weekoff + holiday added in May 2026 to drive attendance-aware
+        // salary calculation (see packages/shared/src/salary.ts). Only
+        // admin/plant can mark these; self-checkin is still restricted
+        // to present/half-day below.
+        return s in ['present', 'absent', 'half-day', 'leave', 'weekoff', 'holiday'];
       }
 
       allow read: if canManageAttendance() || isLinkedSelf();
@@ -644,21 +809,31 @@ service cloud.firestore {
 
     // ---------- remittances (Phase 10 — cash trail) ----------
     // /remittances/{auto} — append-only handovers between shop, pickup,
-    // and platform. Independent of the order state machine; see
-    // BLUEPRINT_v2 §17 for flow diagrams.
+    // cashier, and platform. Independent of the order state machine;
+    // see BLUEPRINT_v2 §17 for flow diagrams.
     //
     // Valid (fromRole → toRole) pairs and the caller who may write each:
     //   shop     → pickup     : caller is the shop owner    (fromUid == auth.uid)
     //   pickup   → platform   : caller is the pickup boy    (fromUid == auth.uid)
+    //   pickup   → cashier    : caller is the pickup boy    (deposit with plant_cashier)
+    //   cashier  → platform   : caller is the plant user managing the cashier
+    //                           (or the cashier themselves if they have an app login)
     //   shop     → platform   : caller is the shop owner
     //   pickup   → shop       : caller is the pickup boy    (secondary flow)
     //   platform → shop       : caller is admin only        (secondary flow settle)
+    //
+    // Cashier-mediated pairs additionally require cashierEmployeeId,
+    // cashierName, and plantId on the doc (the Zod schema enforces this
+    // client-side; we re-check the critical fields here so the server
+    // remains authoritative).
     match /remittances/{auto} {
       function validRemittancePair() {
         let d = request.resource.data;
         return
           (d.fromRole == 'shop'     && d.toRole == 'pickup'   && isShop())   ||
           (d.fromRole == 'pickup'   && d.toRole == 'platform' && isPickup()) ||
+          (d.fromRole == 'pickup'   && d.toRole == 'cashier'  && isPickup()) ||
+          (d.fromRole == 'cashier'  && d.toRole == 'platform' && (isPlant() || isAdmin())) ||
           (d.fromRole == 'shop'     && d.toRole == 'platform' && isShop())   ||
           (d.fromRole == 'pickup'   && d.toRole == 'shop'     && isPickup()) ||
           (d.fromRole == 'platform' && d.toRole == 'shop'     && isAdmin());
@@ -668,11 +843,28 @@ service cloud.firestore {
         return ('invoiceIds' in a && a.invoiceIds is list && a.invoiceIds.size() > 0)
             || ('collectionId' in a && a.collectionId is string && a.collectionId.size() > 0);
       }
+      function cashierFieldsOk() {
+        let d = request.resource.data;
+        // Only enforce when either side of the remittance is "cashier".
+        return (d.fromRole != 'cashier' && d.toRole != 'cashier')
+          || (
+            'cashierEmployeeId' in d && d.cashierEmployeeId is string && d.cashierEmployeeId.size() > 0
+            && 'cashierName' in d && d.cashierName is string && d.cashierName.size() > 0
+            && 'plantId' in d && d.plantId is string && d.plantId.size() > 0
+            // cashier → platform settlements must be recorded by the
+            // plant user whose plantId matches the doc, so per-plant
+            // scope is enforced.
+            && (d.fromRole != 'cashier' || isAdmin() || d.plantId == caller().plantId)
+          );
+      }
 
       allow read: if isAdmin()
         || (isSignedIn() && (
               request.auth.uid == resource.data.fromUid
               || ('toUid' in resource.data && request.auth.uid == resource.data.toUid)
+              // A cashier with an app login can read remittances where
+              // they are the cashierUid recipient/sender.
+              || ('cashierUid' in resource.data && request.auth.uid == resource.data.cashierUid)
            ))
         // Plant manager / supervisor can see remittances bound for their
         // plant (Module 7 — plant cash-received view).
@@ -688,8 +880,13 @@ service cloud.firestore {
         && request.resource.data.at is number
         && validRemittancePair()
         && appliesToOk()
-        // Pair-specific: when receiver is a real user, toUid is required.
+        && cashierFieldsOk()
+        // Pair-specific: when receiver is a real user (shop/pickup),
+        // toUid is required. For platform AND cashier recipients the
+        // cashier identity is captured via cashierEmployeeId, not toUid,
+        // so toUid stays optional.
         && (request.resource.data.toRole == 'platform'
+            || request.resource.data.toRole == 'cashier'
             || ('toUid' in request.resource.data
                 && request.resource.data.toUid is string
                 && request.resource.data.toUid.size() > 0));

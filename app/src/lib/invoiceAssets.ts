@@ -1,25 +1,26 @@
 import {
+  BRAND_LOGO_DATA_URIS,
   LUSH_LINEN_LOGO_DATA_URI,
   NAYRA_WATERMARK_DATA_URI,
 } from "./invoiceAssetsData";
+import type { ServiceCategory } from "@laundry/shared";
 
 /**
- * Logo / watermark loader for the invoice PDF.
+ * Logo / watermark loader for the invoice + corporate PDF.
  *
- * Earlier this read the PNGs at runtime via expo-asset + expo-file-system
- * and produced base64 on demand. That worked in dev but proved unreliable
- * in Android release builds (R8/ProGuard + bundled-drawable resolution
- * sometimes silently failed, falling back to the text-only header).
+ * Pre-baked at build time via `scripts/embed-invoice-assets.mjs` so the
+ * release bundle ships base64 data URIs ready to drop into the HTML
+ * template — no runtime asset I/O, no R8 surprises.
  *
- * Now we pre-bake both images to `data:` URIs at build time —
- * see `scripts/embed-invoice-assets.mjs` and the generated
- * `invoiceAssetsData.ts`. Trade-off: +~280 KB of JS bundle vs guaranteed
- * rendering on every flavour (debug, release, OTA). Re-run the embed
- * script whenever the source PNGs in `app/assets/` change.
+ * Watermark is the same on every PDF (the Nayra Solutions blue swirl).
+ * Brand logo is per `ServiceCategory`; falls back to the watermark icon
+ * if a dedicated brand PNG isn't present yet.
  */
 
 export interface InvoicePdfImages {
+  /** Laundry-flow legacy field — Lush-Linen brand. */
   lushLinenLogo: string | null;
+  /** Page watermark — same image for every PDF. */
   nayraWatermark: string | null;
 }
 
@@ -28,4 +29,16 @@ export async function getInvoicePdfImages(): Promise<InvoicePdfImages> {
     lushLinenLogo: LUSH_LINEN_LOGO_DATA_URI,
     nayraWatermark: NAYRA_WATERMARK_DATA_URI,
   };
+}
+
+/**
+ * Brand logo for the corporate quotation/invoice PDF. Falls back to the
+ * Nayra watermark icon when a dedicated brand PNG isn't in the assets
+ * folder yet — so the PDF still has an image header instead of bare
+ * text.
+ */
+export function getBrandLogoForCategory(
+  category: ServiceCategory,
+): string | null {
+  return BRAND_LOGO_DATA_URIS[category] ?? NAYRA_WATERMARK_DATA_URI;
 }
