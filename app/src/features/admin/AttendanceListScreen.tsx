@@ -14,7 +14,9 @@ import {
 } from "react-native-paper";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
-import firestore from "@react-native-firebase/firestore";
+import firestore, {
+  FirebaseFirestoreTypes,
+} from "@react-native-firebase/firestore";
 import type { AdminStackParamList } from "@/navigation/AdminStack";
 
 type Nav = NativeStackNavigationProp<AdminStackParamList, "Attendance">;
@@ -74,6 +76,12 @@ export function AttendanceListScreen() {
   const [date, setDate] = useState(attendanceDateKey());
   const [dateInput, setDateInput] = useState(attendanceDateKey());
   const [plantFilter, setPlantFilter] = useState<string | "All">("All");
+  // Default hidden — daily attendance is normally an "active only" view.
+  // Toggling this shows deactivated employees too, so admin can review
+  // their past attendance / retroactively fix a missing day before final
+  // payslip. Query is unfiltered when this is true (safer than two
+  // subscriptions).
+  const [showInactive, setShowInactive] = useState(false);
   const [plants, setPlants] = useState<PlantOpt[]>([]);
   const [employees, setEmployees] = useState<EmployeeDoc[]>([]);
   const [attendance, setAttendance] = useState<Record<string, AttendanceDoc>>(
@@ -106,27 +114,29 @@ export function AttendanceListScreen() {
   }, []);
 
   useEffect(() => {
-    const unsub = firestore()
-      .collection("employees")
-      .where("isActive", "==", true)
-      .onSnapshot(
-        (snap) => {
-          const rows: EmployeeDoc[] = [];
-          for (const d of snap.docs) {
-            const p = EmployeeDocSchema.safeParse(d.data());
-            if (p.success) rows.push(p.data);
-          }
-          rows.sort((a, b) => a.name.localeCompare(b.name));
-          setEmployees(rows);
-          setLoading(false);
-        },
-        (e) => {
-          setError(e.message);
-          setLoading(false);
-        },
-      );
+    // When admin flips "show inactive too", drop the server-side filter
+    // so historic employees are included. The rule for /employees read
+    // (admin only) already permits the unfiltered list.
+    let q: FirebaseFirestoreTypes.Query = firestore().collection("employees");
+    if (!showInactive) q = q.where("isActive", "==", true);
+    const unsub = q.onSnapshot(
+      (snap) => {
+        const rows: EmployeeDoc[] = [];
+        for (const d of snap.docs) {
+          const p = EmployeeDocSchema.safeParse(d.data());
+          if (p.success) rows.push(p.data);
+        }
+        rows.sort((a, b) => a.name.localeCompare(b.name));
+        setEmployees(rows);
+        setLoading(false);
+      },
+      (e) => {
+        setError(e.message);
+        setLoading(false);
+      },
+    );
     return unsub;
-  }, []);
+  }, [showInactive]);
 
   // Per-(employee, date) attendance subscription.
   useEffect(() => {
@@ -342,6 +352,17 @@ export function AttendanceListScreen() {
             ))}
           </View>
 
+          <View style={styles.chips}>
+            <Chip
+              compact
+              selected={showInactive}
+              onPress={() => setShowInactive((x) => !x)}
+              icon={showInactive ? "check" : "eye-off-outline"}
+            >
+              {showInactive ? "Inactive bhi dikhao" : "Active only"}
+            </Chip>
+          </View>
+
           <Searchbar
             placeholder="Search employee"
             value={query}
@@ -365,7 +386,10 @@ export function AttendanceListScreen() {
               <Card.Content style={{ gap: 8 }}>
                 <View style={styles.empHeader}>
                   <View style={{ flex: 1 }}>
-                    <Text variant="titleMedium">{row.employee.name}</Text>
+                    <Text variant="titleMedium">
+                      {row.employee.name}
+                      {!row.employee.isActive ? "  (inactive)" : ""}
+                    </Text>
                     <Text variant="bodySmall" style={styles.muted}>
                       {row.employee.role.replace(/_/g, " ")}
                       {row.employee.plantId ? ` · ${row.employee.plantId}` : ""}

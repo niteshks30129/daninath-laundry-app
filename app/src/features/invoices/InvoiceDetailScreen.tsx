@@ -31,6 +31,10 @@ function canShareInvoice(
   invoice: InvoiceDoc
 ): boolean {
   if (!profile) return false;
+  // Cancelled bills are voided — no customer PDF should ever go out for
+  // one. If a copy is ever needed, it belongs in the Cancelled Invoices
+  // Report (admin-side), not as a customer-facing bill.
+  if (invoice.status === "CANCELLED") return false;
   if (profile.role === "admin") return true;
   if (profile.role === "shop" && profile.shopId === invoice.shopId) return true;
   return false;
@@ -227,6 +231,12 @@ export function InvoiceDetailScreen({
               Share invoice as PDF
             </Button>
           </Card.Actions>
+        ) : invoice.status === "CANCELLED" ? (
+          <Card.Content>
+            <Text variant="bodySmall" style={styles.cancelledNote}>
+              This invoice is cancelled — bill cannot be shared.
+            </Text>
+          </Card.Content>
         ) : null}
       </Card>
 
@@ -309,4 +319,5 @@ const styles = StyleSheet.create({
   kvLabel: { width: 120, opacity: 0.7 },
   itemRow: { flexDirection: "row", alignItems: "center" },
   muted: { opacity: 0.65 },
+  cancelledNote: { color: "#B71C1C", fontStyle: "italic" },
 });

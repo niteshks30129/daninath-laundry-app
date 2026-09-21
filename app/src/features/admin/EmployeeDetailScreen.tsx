@@ -25,7 +25,6 @@ import {
   EmployeeDocSchema,
   SalaryPaymentDocSchema,
   attendanceColor,
-  attendanceMonthKey,
   attendanceShortLabel,
   computeMonthlyEarnedSalary,
   resolveSalaryConfig,
@@ -46,6 +45,35 @@ type Nav = NativeStackNavigationProp<AdminStackParamList, "EmployeeDetail">;
 function currentMonthKey(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthKeyFor(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Returns the last `count` months (most-recent first) as YYYY-MM keys,
+ * clamped so we never go earlier than the month the employee joined —
+ * salary for a month before joining is not meaningful.
+ */
+function buildMonthOptions(joinedAt: number, count = 6): string[] {
+  const now = new Date();
+  const joinedKey = monthKeyFor(new Date(joinedAt));
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const key = monthKeyFor(d);
+    if (key < joinedKey) break;
+    out.push(key);
+  }
+  return out;
+}
+
+function formatMonthLabel(monthKey: string): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  if (!y || !m) return monthKey;
+  const d = new Date(y, m - 1, 1);
+  return d.toLocaleDateString("en-US", { month: "short", year: "numeric" });
 }
 
 export function EmployeeDetailScreen() {
@@ -99,14 +127,21 @@ export function EmployeeDetailScreen() {
     return unsub;
   }, [params.employeeId]);
 
-  /* -------- attendance: this-month grid -------- */
-  const monthPrefix = useMemo(() => attendanceMonthKey(), []);
+  /* -------- month selection (drives hero, attendance, payslip) -------- */
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => currentMonthKey());
+  const monthOptions = useMemo(
+    () => buildMonthOptions(employee?.joinedAt ?? Date.now(), 6),
+    [employee?.joinedAt],
+  );
+  const isCurrentMonth = selectedMonth === currentMonthKey();
+
+  /* -------- attendance for the SELECTED month -------- */
   const [attendance, setAttendance] = useState<Record<string, AttendanceDoc>>({});
   useEffect(() => {
     const unsub = firestore()
       .collection(`employees/${params.employeeId}/attendance`)
-      .where(firestore.FieldPath.documentId(), ">=", `${monthPrefix}-01`)
-      .where(firestore.FieldPath.documentId(), "<=", `${monthPrefix}-31`)
+      .where(firestore.FieldPath.documentId(), ">=", `${selectedMonth}-01`)
+      .where(firestore.FieldPath.documentId(), "<=", `${selectedMonth}-31`)
       .onSnapshot(
         (snap) => {
           const map: Record<string, AttendanceDoc> = {};
@@ -119,15 +154,14 @@ export function EmployeeDetailScreen() {
         () => setAttendance({}),
       );
     return unsub;
-  }, [params.employeeId, monthPrefix]);
+  }, [params.employeeId, selectedMonth]);
 
-  const month = currentMonthKey();
   const paidThisMonth = useMemo(
     () =>
       payments
-        .filter((p) => p.forMonth === month)
+        .filter((p) => p.forMonth === selectedMonth)
         .reduce((s, p) => s + p.amount, 0),
-    [payments, month],
+    [payments, selectedMonth],
   );
 
   /** Attendance-aware salary: baseSalary × paidDays / daysInMonth, where
@@ -136,8 +170,8 @@ export function EmployeeDetailScreen() {
    *  default (everything paid, Sunday weekoff) applies. */
   const monthly = useMemo(() => {
     if (!employee) return null;
-    return computeMonthlyEarnedSalary(employee, attendance, monthPrefix);
-  }, [employee, attendance, monthPrefix]);
+    return computeMonthlyEarnedSalary(employee, attendance, selectedMonth);
+  }, [employee, attendance, selectedMonth]);
 
   const due = employee && monthly
     ? salaryDueForMonth(employee, monthly.earnedSalary, paidThisMonth)
@@ -221,10 +255,31 @@ export function EmployeeDetailScreen() {
           </Card.Content>
         </Card>
 
+        <Card>
+          <Card.Title title="Salary month" />
+          <Card.Content>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View style={styles.chips}>
+                {monthOptions.map((m) => (
+                  <Chip
+                    key={m}
+                    selected={selectedMonth === m}
+                    onPress={() => setSelectedMonth(m)}
+                    compact
+                  >
+                    {formatMonthLabel(m)}
+                  </Chip>
+                ))}
+              </View>
+            </ScrollView>
+          </Card.Content>
+        </Card>
+
         <Card style={styles.heroCard}>
           <Card.Content style={{ gap: 4 }}>
             <Text variant="labelLarge" style={styles.heroLabel}>
-              Iss month ({month})
+              {formatMonthLabel(selectedMonth)}
+              {isCurrentMonth ? " · Iss month" : ""}
             </Text>
             <Text variant="displaySmall" style={styles.heroAmount}>
               {due > 0 ? formatINR(due) : "Paid"}
@@ -281,7 +336,7 @@ export function EmployeeDetailScreen() {
         </View>
 
         <AttendanceMonthCard
-          monthPrefix={monthPrefix}
+          monthPrefix={selectedMonth}
           attendance={attendance}
         />
 
@@ -322,7 +377,7 @@ export function EmployeeDetailScreen() {
         open={payOpen}
         employee={employee}
         defaultAmount={due > 0 ? due : employee.baseSalary}
-        defaultMonth={month}
+        defaultMonth={selectedMonth}
         onDismiss={() => setPayOpen(false)}
         onSuccess={(amount) => {
           setSuccess(`Recorded ${formatINR(amount)}`);

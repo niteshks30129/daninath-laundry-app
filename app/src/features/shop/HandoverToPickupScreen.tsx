@@ -230,6 +230,31 @@ export function HandoverToPickupScreen() {
       // picked invoices share the same shopId (this screen is scoped to
       // user.shopId), so any of them carries the same shopName.
       const sampleInvoice = eligible.find((e) => picked.has(e.invoice.invoiceId));
+      // Denormalise plantId onto this remittance so the plant-manager
+      // Shop-Balance view can filter by their plant. Only set when EVERY
+      // picked invoice has an assignedPlantId AND they all point at the
+      // same plant. If any invoice is missing plantId, or the selection
+      // spans multiple plants, we intentionally OMIT plantId — the
+      // resulting remittance is invisible to every plant's Shop Balance
+      // view (documented trade-off vs. storing a list which Firestore
+      // rules can't validate cheaply). The UI shows a HelperText warning
+      // in the multi-plant case so the shop knows their handover won't
+      // appear in plant reports.
+      const pickedInvoices = eligible
+        .filter((e) => picked.has(e.invoice.invoiceId))
+        .map((e) => e.invoice);
+      const pickedPlantIds = pickedInvoices.map((inv) => inv.assignedPlantId);
+      const everyHasPlantId = pickedPlantIds.every(
+        (p): p is string => typeof p === "string" && p.length > 0,
+      );
+      const distinctPlantIds = new Set(pickedPlantIds);
+      const singlePlantId =
+        everyHasPlantId && distinctPlantIds.size === 1
+          ? (pickedPlantIds[0] as string)
+          : undefined;
+      const singlePlantName = singlePlantId
+        ? pickedInvoices.find((inv) => inv.assignedPlantId === singlePlantId)?.plantName
+        : undefined;
       await recordRemittance({
         caller: { uid: profile.uid, role: "shop", name: profile.name },
         fromRole: "shop",
@@ -241,6 +266,8 @@ export function HandoverToPickupScreen() {
         appliesTo: { invoiceIds: Array.from(picked) },
         shopId,
         ...(sampleInvoice ? { shopName: sampleInvoice.invoice.shopName } : {}),
+        ...(singlePlantId ? { plantId: singlePlantId } : {}),
+        ...(singlePlantName ? { plantName: singlePlantName } : {}),
         ...(shortfall > 0 ? { shortfall } : {}),
         ...(remarks.trim() ? { remarks: remarks.trim() } : {}),
       });

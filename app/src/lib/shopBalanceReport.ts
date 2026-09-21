@@ -59,6 +59,17 @@ export interface LoadShopBalancesArgs {
    * Admin callers omit it to read every shop's outgoing in one pass.
    */
   fromUid?: string;
+  /**
+   * Plant-scope filter. When set, invoices are limited to
+   *   .where("assignedPlantId","==",plantId)
+   * and remittances to
+   *   .where("plantId","==",plantId)
+   * for a plant-manager report of shops that deal with THIS plant.
+   * Depends on writers denormalising plantId onto non-cashier remittances
+   * (HandoverToPickupScreen / DepositAtPlantScreen do this already);
+   * historical remittances without plantId are invisible to plant view.
+   */
+  plantId?: string;
 }
 
 export async function loadShopBalances(
@@ -90,7 +101,11 @@ export async function loadShopBalances(
   }
 
   // Include shops that had remittance activity but no invoices in window.
-  for (const [shopId] of shopOutgoingByShop) {
+  // For plant-scoped view, skip this merge — a remittance without a
+  // matching plant-scoped invoice would be a data-quality anomaly, and
+  // surfacing it as a "shop row with 0 invoices" is confusing to the
+  // plant manager. Admin view is unaffected.
+  if (!args.plantId) for (const [shopId] of shopOutgoingByShop) {
     if (!perShop.has(shopId)) {
       perShop.set(shopId, { label: shopId, total: 0, commission: 0, count: 0 });
     }
@@ -136,8 +151,11 @@ async function loadInvoices({
   fromMs,
   toMs,
   shopId,
+  plantId,
 }: LoadShopBalancesArgs): Promise<InvoicesPage> {
   let query: FirebaseFirestoreTypes.Query = firestore().collection("invoices");
+  // Plant scope first — hard filter for plant-manager view.
+  if (plantId) query = query.where("assignedPlantId", "==", plantId);
   if (shopId) query = query.where("shopId", "==", shopId);
   if (fromMs !== undefined) query = query.where("createdAt", ">=", fromMs);
   if (toMs !== undefined) query = query.where("createdAt", "<=", toMs);
@@ -165,8 +183,13 @@ async function loadShopOutgoingRemittances({
   toMs,
   shopId,
   fromUid,
+  plantId,
 }: LoadShopBalancesArgs): Promise<Map<string, number>> {
   let query: FirebaseFirestoreTypes.Query = firestore().collection("remittances");
+  // Plant-scope path: pin the plantId equality. The remittance read rule
+  // admits plant reads only when the doc carries a matching plantId, so
+  // this filter satisfies BOTH the query index and the security gate.
+  if (plantId) query = query.where("plantId", "==", plantId);
   // Shop role: the rule lets you read only remittances where you are the
   // fromUid (or toUid). For the query to be allowed, the filter must
   // constrain that field — otherwise Firestore rejects the read.

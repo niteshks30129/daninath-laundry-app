@@ -33,6 +33,18 @@ export function PlantHomeScreen() {
           description: "Aaj plant employees ki attendance mark karein.",
           onPress: () => nav.navigate("Attendance"),
         },
+        {
+          label: "Reports",
+          icon: "chart-bar",
+          description: "Aapke plant ki invoices ka summary aur export.",
+          onPress: () => nav.navigate("Reports"),
+        },
+        {
+          label: "Shop balances",
+          icon: "scale-balance",
+          description: "Shop-wise pending aur received amounts (aapke plant ki).",
+          onPress: () => nav.navigate("ShopBalances"),
+        },
       ]}
       body={
         <View style={{ gap: 16 }}>

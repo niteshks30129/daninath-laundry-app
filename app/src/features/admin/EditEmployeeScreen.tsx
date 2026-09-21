@@ -68,6 +68,12 @@ export function EditEmployeeScreen() {
   const [plantId, setPlantId] = useState("");
   const [baseSalary, setBaseSalary] = useState("");
   const [isActive, setIsActive] = useState(true);
+  // Editable date-of-joining as YYYY-MM-DD. If admin enrolled the employee
+  // in Sept but the person actually joined in Aug, admin corrects it here
+  // — the month picker in EmployeeDetail clamps to joinedAt, so past
+  // months (August) only appear as payslip options once joinedAt reflects
+  // the true start date.
+  const [joinedAtStr, setJoinedAtStr] = useState("");
   const [plants, setPlants] = useState<PlantDoc[]>([]);
   const [salaryConfig, setSalaryConfig] = useState<SalaryConfig>(
     DEFAULT_SALARY_CONFIG,
@@ -103,6 +109,7 @@ export function EditEmployeeScreen() {
         setPlantId(e.plantId ?? "");
         setBaseSalary(String(e.baseSalary));
         setIsActive(e.isActive);
+        setJoinedAtStr(msToDateStr(e.joinedAt));
         setSalaryConfig(e.salaryConfig ?? DEFAULT_SALARY_CONFIG);
         setLoading(false);
       } catch (e) {
@@ -151,9 +158,10 @@ export function EditEmployeeScreen() {
       (isPlantBound ? plantId : "") !== (original.plantId ?? "") ||
       baseSalaryNum !== original.baseSalary ||
       isActive !== original.isActive ||
+      joinedAtStr !== msToDateStr(original.joinedAt) ||
       cfgDirty
     );
-  }, [name, role, plantId, baseSalary, isActive, isPlantBound, salaryConfig, original]);
+  }, [name, role, plantId, baseSalary, isActive, joinedAtStr, isPlantBound, salaryConfig, original]);
 
   const onSave = async () => {
     if (!profile || profile.role !== "admin") {
@@ -170,6 +178,16 @@ export function EditEmployeeScreen() {
       setErrors({ baseSalary: "Salary valid hona chahiye." });
       return;
     }
+    const joinedAtMs = parseDateStrToMs(joinedAtStr);
+    if (joinedAtMs === null) {
+      setErrors({ joinedAt: "Date of joining YYYY-MM-DD format me daalein (e.g. 2026-08-12)." });
+      return;
+    }
+    // Future joining-date is meaningless for payslip / attendance — reject.
+    if (joinedAtMs > Date.now() + 86_400_000) {
+      setErrors({ joinedAt: "Date of joining future me nahi ho sakti." });
+      return;
+    }
 
     const next: EmployeeDoc = {
       employeeId: original.employeeId,
@@ -181,7 +199,7 @@ export function EditEmployeeScreen() {
       ...(original.shopId ? { shopId: original.shopId } : {}),
       baseSalary: baseSalaryNum,
       salaryConfig,
-      joinedAt: original.joinedAt,
+      joinedAt: joinedAtMs,
       isActive,
       ...(original.linkedUid ? { linkedUid: original.linkedUid } : {}),
       createdBy: original.createdBy,
@@ -333,6 +351,23 @@ export function EditEmployeeScreen() {
               <HelperText type="error">{errors["baseSalary"]}</HelperText>
             ) : null}
 
+            <TextInput
+              label="Date of joining (YYYY-MM-DD)"
+              value={joinedAtStr}
+              onChangeText={setJoinedAtStr}
+              placeholder="2026-08-12"
+              mode="outlined"
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="numbers-and-punctuation"
+              disabled={submitting}
+              error={!!errors["joinedAt"]}
+            />
+            <HelperText type={errors["joinedAt"] ? "error" : "info"}>
+              {errors["joinedAt"] ??
+                "Agar actual joining pehle ki thi (jaise Aug me), ise sahi karein — payslip month picker joining date se hi past months dikhaega."}
+            </HelperText>
+
             <View style={styles.toggleRow}>
               <View style={{ flex: 1 }}>
                 <Text variant="bodyMedium">Active</Text>
@@ -466,6 +501,38 @@ export function EditEmployeeScreen() {
       </Snackbar>
     </KeyboardAvoidingView>
   );
+}
+
+/** Format a ms timestamp as local YYYY-MM-DD (day-of-joining bucket). */
+function msToDateStr(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Parse YYYY-MM-DD into ms at LOCAL start-of-day. Rejects malformed
+ * input and calendar overflow (e.g. "2026-02-30"). Local-day (not UTC)
+ * so a Sept 12 IST joining stays Sept 12 IST when read back.
+ */
+function parseDateStrToMs(s: string): number | null {
+  const m = s.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]) - 1;
+  const day = Number(m[3]);
+  const d = new Date(y, mo, day, 0, 0, 0, 0);
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getFullYear() !== y ||
+    d.getMonth() !== mo ||
+    d.getDate() !== day
+  ) {
+    return null;
+  }
+  return d.getTime();
 }
 
 function labelForRole(r: EmployeeRole): string {

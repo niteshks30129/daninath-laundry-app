@@ -98,6 +98,21 @@ export function EmployeesListScreen() {
     [rows, filterRole, filterPlant, showInactive],
   );
 
+  // Count of inactive employees that MATCH the other filters but are being
+  // hidden because showInactive is false. Surfacing this count on the chip
+  // is the fix for "deactivated employee kahan gaya" — the user now sees
+  // that N inactive records exist and are one tap away.
+  const hiddenInactiveCount = useMemo(
+    () =>
+      rows.filter((r) => {
+        if (r.isActive) return false;
+        if (filterRole !== "all" && r.role !== filterRole) return false;
+        if (filterPlant !== "all" && r.plantId !== filterPlant) return false;
+        return true;
+      }).length,
+    [rows, filterRole, filterPlant],
+  );
+
   if (!profile || profile.role !== "admin") {
     return (
       <View style={styles.center}>
@@ -167,7 +182,11 @@ export function EmployeesListScreen() {
                 compact
                 icon={showInactive ? "check" : "eye-off-outline"}
               >
-                {showInactive ? "Showing inactive too" : "Active only"}
+                {showInactive
+                  ? "Showing inactive too"
+                  : hiddenInactiveCount > 0
+                  ? `Active only (${hiddenInactiveCount} inactive chhupe)`
+                  : "Active only"}
               </Chip>
             </View>
           </Card.Content>

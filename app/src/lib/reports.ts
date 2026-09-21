@@ -41,15 +41,37 @@ export interface ReportFilters {
   /** inclusive upper bound on createdAt (ms). undefined = no upper bound */
   toMs?: number;
   dimension: ReportDimension;
+  /**
+   * Hard scope — when set, EVERY query is pinned to
+   *   .where("assignedPlantId", "==", scopePlantId)
+   * regardless of the chosen dimension. Non-negotiable: this is how
+   * plant managers get plant-scoped reports without the ability to see
+   * cross-plant data. Admins pass undefined to see everything.
+   *
+   * Firestore rules enforce this too (isAssignedPlant()) so a plant
+   * caller who omits it will get a permission-denied list — the client
+   * scope is a UX contract, not the security boundary.
+   */
+  scopePlantId?: string;
 }
 
 export const PAGE_SIZE = 50;
+// Full-window fetch used for the Totals card, PDF, and CSV. Matches
+// shopBalanceReport.INVOICE_CAP so both screens agree on scope.
+export const WINDOW_CAP = 2000;
 
-export function buildReportQuery(
-  filters: ReportFilters,
-  startAfter?: FirebaseFirestoreTypes.DocumentSnapshot
+function applyDimensionAndRange(
+  q: FirebaseFirestoreTypes.Query,
+  filters: ReportFilters
 ): FirebaseFirestoreTypes.Query {
-  let q: FirebaseFirestoreTypes.Query = firestore().collection("invoices");
+  // Hard scope first. When scopePlantId is set (plant-manager reports),
+  // every query starts with the plant filter. Applied BEFORE the
+  // dimension where() so we never end up with two equality filters on
+  // assignedPlantId (Firestore rejects that). The UI hides the "Plant"
+  // dimension chip for plant users to avoid that conflict.
+  if (filters.scopePlantId) {
+    q = q.where("assignedPlantId", "==", filters.scopePlantId);
+  }
 
   switch (filters.dimension.kind) {
     case "status":
@@ -62,14 +84,18 @@ export function buildReportQuery(
       q = q.where("shopId", "==", filters.dimension.shopId);
       break;
     case "plant":
-      q = q.where("assignedPlantId", "==", filters.dimension.plantId);
+      // Guarded by UI, but if a caller ever sets both scopePlantId AND a
+      // plant dimension, prefer scope and drop the dimension so Firestore
+      // doesn't reject the query for duplicate equality on the same field.
+      if (!filters.scopePlantId) {
+        q = q.where("assignedPlantId", "==", filters.dimension.plantId);
+      }
       break;
     case "pickup":
       q = q.where("assignedPickupBoyUid", "==", filters.dimension.uid);
       break;
     case "none":
     default:
-      // no extra where clause
       break;
   }
 
@@ -79,10 +105,29 @@ export function buildReportQuery(
   if (filters.toMs !== undefined) {
     q = q.where("createdAt", "<=", filters.toMs);
   }
+  return q;
+}
 
+export function buildReportQuery(
+  filters: ReportFilters,
+  startAfter?: FirebaseFirestoreTypes.DocumentSnapshot
+): FirebaseFirestoreTypes.Query {
+  let q: FirebaseFirestoreTypes.Query = firestore().collection("invoices");
+  q = applyDimensionAndRange(q, filters);
   q = q.orderBy("createdAt", "desc").limit(PAGE_SIZE);
   if (startAfter) q = q.startAfter(startAfter);
   return q;
+}
+
+// Whole-window fetch (no cursor). Fed to the Totals card and to
+// PDF/CSV export so those sums cover the full period, not just the
+// paginated list on screen.
+export function buildWindowQuery(
+  filters: ReportFilters
+): FirebaseFirestoreTypes.Query {
+  let q: FirebaseFirestoreTypes.Query = firestore().collection("invoices");
+  q = applyDimensionAndRange(q, filters);
+  return q.orderBy("createdAt", "desc").limit(WINDOW_CAP);
 }
 
 // ---------------------------------------------------------------------------
@@ -179,10 +224,22 @@ export interface ReportRow {
 
 export interface Rollup {
   count: number;
+  /** Σ totalAmount — what customers were billed (gross rate-card price). */
   totalAmount: number;
+  /** Σ commissionAmount — shop's cut of platform's revenue. */
   commissionAmount: number;
+  /** Σ netPayable — what shops owe the platform (totalAmount − commission). */
   netPayable: number;
+  /** Σ amountPaid — payments received from customers. */
   amountPaid: number;
+  /**
+   * Σ (totalAmount − amountPaid) — what customers still owe.
+   *
+   * Under Option A the customer pays the gross totalAmount and commission
+   * is settled out-of-band between shop and platform. So customer-side
+   * outstanding is measured against totalAmount, NOT netPayable — using
+   * netPayable would silently under-report dues by the commission amount.
+   */
   outstanding: number;
 }
 
@@ -202,7 +259,7 @@ export function rollupInvoices(rows: ReportRow[]): Rollup {
     rollup.commissionAmount += inv.commissionAmount;
     rollup.netPayable += inv.netPayable;
     rollup.amountPaid += inv.amountPaid;
-    rollup.outstanding += inv.netPayable - inv.amountPaid;
+    rollup.outstanding += inv.totalAmount - inv.amountPaid;
   }
   // Round once, at the end. The per-invoice values were rounded at write
   // time so the rolled sum drifts at most by floating-point dust.
@@ -245,7 +302,7 @@ export function toCsv(rows: ReportRow[]): string {
     "Plant",
     "Total",
     "Commission",
-    "Net payable",
+    "Platform payable",
     "Amount paid",
     "Outstanding",
   ];
@@ -268,7 +325,7 @@ export function toCsv(rows: ReportRow[]): string {
         i.commissionAmount.toFixed(2),
         i.netPayable.toFixed(2),
         i.amountPaid.toFixed(2),
-        round2(i.netPayable - i.amountPaid).toFixed(2),
+        round2(i.totalAmount - i.amountPaid).toFixed(2),
       ]
         .map(csvField)
         .join(",")

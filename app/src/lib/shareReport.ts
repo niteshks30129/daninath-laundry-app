@@ -198,7 +198,10 @@ export async function shareInvoiceReportPdf(args: InvoiceReportArgs): Promise<vo
     const bodyRows = rows
       .map((r) => {
         const i = r.invoice;
-        const outstanding = Math.max(0, i.netPayable - i.amountPaid);
+        // Customer-facing outstanding under Option A: measured against
+        // the gross totalAmount they were billed, not the platform-payable
+        // net. See reports.ts Rollup for the rationale.
+        const outstanding = Math.max(0, i.totalAmount - i.amountPaid);
         const date = new Date(i.createdAt).toLocaleDateString("en-IN", {
           day: "2-digit",
           month: "short",
@@ -225,7 +228,7 @@ export async function shareInvoiceReportPdf(args: InvoiceReportArgs): Promise<vo
         <div class="kpi"><div class="k-label">Invoices</div><div class="k-value">${rollup.count}</div></div>
         <div class="kpi"><div class="k-label">Total billed</div><div class="k-value">${formatINR(rollup.totalAmount)}</div></div>
         <div class="kpi"><div class="k-label">Commission</div><div class="k-value">${formatINR(rollup.commissionAmount)}</div></div>
-        <div class="kpi accent"><div class="k-label">Net payable</div><div class="k-value">${formatINR(rollup.netPayable)}</div></div>
+        <div class="kpi accent"><div class="k-label">Platform payable</div><div class="k-value">${formatINR(rollup.netPayable)}</div></div>
         <div class="kpi"><div class="k-label">Amount paid</div><div class="k-value">${formatINR(rollup.amountPaid)}</div></div>
         <div class="kpi warn"><div class="k-label">Outstanding</div><div class="k-value">${formatINR(rollup.outstanding)}</div></div>
       </div>
@@ -240,7 +243,7 @@ export async function shareInvoiceReportPdf(args: InvoiceReportArgs): Promise<vo
             <th>Payment</th>
             <th class="num">Total</th>
             <th class="num">Comm.</th>
-            <th class="num">Net</th>
+            <th class="num">Platform</th>
             <th class="num">Paid</th>
             <th class="num">Due</th>
           </tr>

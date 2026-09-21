@@ -881,6 +881,30 @@ service cloud.firestore {
         && validRemittancePair()
         && appliesToOk()
         && cashierFieldsOk()
+        // shopId denorm anti-spoof: if present, it must match the
+        // caller's own shopId (when caller is shop), or the writer must
+        // be admin. Prevents a shop user from attributing a remittance
+        // to another shop and inflating that shop's receivedByPlatform.
+        && (!('shopId' in request.resource.data)
+            || isAdmin()
+            || (isShop() && request.resource.data.shopId == caller().shopId))
+        // plantId denorm anti-spoof: without this, any shop could stamp
+        // plantId="target" onto a remittance, making it visible in that
+        // plant's Shop Balances view and understating the target plant's
+        // pending balance. For plant/pickup callers we require the doc's
+        // plantId to match caller().plantId; for shop callers we prove
+        // the plantId matches the FIRST referenced invoice's
+        // assignedPlantId via get(). Admins are trusted.
+        && (!('plantId' in request.resource.data)
+            || isAdmin()
+            || ((isPlant() || isPickup())
+                && request.resource.data.plantId == caller().plantId)
+            || (isShop()
+                && 'appliesTo' in request.resource.data
+                && 'invoiceIds' in request.resource.data.appliesTo
+                && request.resource.data.appliesTo.invoiceIds.size() > 0
+                && get(/databases/$(database)/documents/invoices/$(request.resource.data.appliesTo.invoiceIds[0])).data.assignedPlantId
+                   == request.resource.data.plantId))
         // Pair-specific: when receiver is a real user (shop/pickup),
         // toUid is required. For platform AND cashier recipients the
         // cashier identity is captured via cashierEmployeeId, not toUid,

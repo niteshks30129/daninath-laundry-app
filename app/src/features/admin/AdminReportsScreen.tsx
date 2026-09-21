@@ -7,6 +7,10 @@ import {
   View,
 } from "react-native";
 import {
+  useNavigation,
+  type NavigationProp,
+} from "@react-navigation/native";
+import {
   ActivityIndicator,
   Button,
   Card,
@@ -27,17 +31,19 @@ import {
 } from "@laundry/shared";
 import {
   PAGE_SIZE,
-  RANGE_PRESETS,
-  type RangePresetKey,
+  WINDOW_CAP,
   type ReportDimension,
   type ReportRow,
   buildReportQuery,
+  buildWindowQuery,
   parseRow,
   rollupInvoices,
   toCsv,
 } from "@/lib/reports";
 import { shareInvoiceReportPdf } from "@/lib/shareReport";
 import { formatINR } from "@/lib/money";
+import { useSession } from "@/store/session";
+import { DateRangeCard, initialDateRange, type DateRange } from "./DateRangeCard";
 
 const ALL_STATUSES = OrderStatusSchema.options;
 const ALL_PAYMENT_STATUSES = PaymentStatusSchema.options;
@@ -49,9 +55,46 @@ interface PickupUserOption {
   name: string;
 }
 
+// Both AdminStack and PlantStack register `InvoiceDetail: { invoiceId }`
+// with identical params, so a loosely-typed nav is safe here — the screen
+// mounts under either stack and drills into the same shared detail view.
+type NavAny = NavigationProp<Record<string, object | undefined>>;
+
 export function AdminReportsScreen() {
+  const nav = useNavigation<NavAny>();
+  // ---------- role-aware scope ----------
+  // Screen is shared by admin (unscoped) and plant-manager (hard-scoped
+  // to their own plantId). Firestore rules enforce the plant scope
+  // server-side (isAssignedPlant); this constant makes it the single
+  // source of truth for the client's query construction and UI gating.
+  const profile = useSession((s) => s.profile);
+  const isPlant = profile?.role === "plant";
+  const scopePlantId = isPlant ? profile?.plantId : undefined;
+  const [scopePlantName, setScopePlantName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!scopePlantId) {
+      setScopePlantName(null);
+      return;
+    }
+    let cancelled = false;
+    firestore()
+      .doc(`plants/${scopePlantId}`)
+      .get()
+      .then((snap) => {
+        if (cancelled) return;
+        const p = PlantDocSchema.safeParse(snap.data());
+        setScopePlantName(p.success ? p.data.name : null);
+      })
+      .catch(() => {
+        if (!cancelled) setScopePlantName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scopePlantId]);
+
   // ---------- filter state ----------
-  const [rangeKey, setRangeKey] = useState<RangePresetKey>("last30");
+  const [range, setRange] = useState<DateRange>(() => initialDateRange("last30"));
   const [dimensionKind, setDimensionKind] = useState<DimensionKind>("none");
   const [status, setStatus] = useState<OrderStatus | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus | null>(null);
@@ -130,19 +173,30 @@ export function AdminReportsScreen() {
     }
   }, [dimensionKind, status, paymentStatus, shopId, plantId, pickupUid]);
 
-  const range = useMemo(() => {
-    const preset = RANGE_PRESETS.find((p) => p.key === rangeKey);
-    return preset ? preset.resolve() : {};
-  }, [rangeKey]);
-
   // ---------- results ----------
+  // Two streams intentionally:
+  //   `rows`       -> paginated list (first page + Load more), just for scroll perf.
+  //   `windowRows` -> whole-period fetch (up to WINDOW_CAP), drives the Totals
+  //                   card and PDF/CSV so those sums are for the ENTIRE window,
+  //                   not just the paginated slice on screen. Fixes the
+  //                   Reports-vs-Shop-balances mismatch where Totals only
+  //                   reflected the first 50 rows.
   const [rows, setRows] = useState<ReportRow[]>([]);
+  const [windowRows, setWindowRows] = useState<ReportRow[]>([]);
+  const [windowTruncated, setWindowTruncated] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [windowLoading, setWindowLoading] = useState(false);
   const [loadMoreBusy, setLoadMoreBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
 
+  // Plant caller without a plantId (misconfigured account) must NEVER
+  // issue an invoice list — rules would 403 and the screen would flash
+  // an unhelpful error. Short-circuit fetches until the guard renders.
+  const fetchDisabled = isPlant && !scopePlantId;
+
   const fetchFirst = useCallback(async () => {
+    if (fetchDisabled) return;
     setLoading(true);
     setError(null);
     try {
@@ -150,6 +204,7 @@ export function AdminReportsScreen() {
         fromMs: range.fromMs,
         toMs: range.toMs,
         dimension,
+        scopePlantId,
       });
       const snap = await q.get();
       const next = snap.docs
@@ -164,16 +219,44 @@ export function AdminReportsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [dimension, range.fromMs, range.toMs]);
+  }, [dimension, range.fromMs, range.toMs, scopePlantId, fetchDisabled]);
+
+  const fetchWindow = useCallback(async () => {
+    if (fetchDisabled) return;
+    setWindowLoading(true);
+    try {
+      const q = buildWindowQuery({
+        fromMs: range.fromMs,
+        toMs: range.toMs,
+        dimension,
+        scopePlantId,
+      });
+      const snap = await q.get();
+      const next = snap.docs
+        .map(parseRow)
+        .filter((r): r is ReportRow => r != null);
+      setWindowRows(next);
+      setWindowTruncated(snap.size === WINDOW_CAP);
+    } catch (e) {
+      // Window fetch failure is non-fatal — the list still renders from
+      // fetchFirst. Surface via the same error slot so admin sees it.
+      setError(e instanceof Error ? e.message : String(e));
+      setWindowRows([]);
+      setWindowTruncated(false);
+    } finally {
+      setWindowLoading(false);
+    }
+  }, [dimension, range.fromMs, range.toMs, scopePlantId, fetchDisabled]);
 
   const fetchMore = useCallback(async () => {
+    if (fetchDisabled) return;
     const last = rows[rows.length - 1];
     if (!last || !hasMore) return;
     setLoadMoreBusy(true);
     setError(null);
     try {
       const q = buildReportQuery(
-        { fromMs: range.fromMs, toMs: range.toMs, dimension },
+        { fromMs: range.fromMs, toMs: range.toMs, dimension, scopePlantId },
         last.snapshot
       );
       const snap = await q.get();
@@ -187,11 +270,14 @@ export function AdminReportsScreen() {
     } finally {
       setLoadMoreBusy(false);
     }
-  }, [rows, hasMore, dimension, range.fromMs, range.toMs]);
+    // scopePlantId + fetchDisabled must be in deps or Load-more could
+    // fire with a stale plantId if the profile ever hot-swaps.
+  }, [rows, hasMore, dimension, range.fromMs, range.toMs, scopePlantId, fetchDisabled]);
 
   useEffect(() => {
     void fetchFirst();
-  }, [fetchFirst]);
+    void fetchWindow();
+  }, [fetchFirst, fetchWindow]);
 
   // Cancelled bills are voided records — they must never inflate sales
   // totals. We keep them visible ONLY when the admin explicitly filters by
@@ -207,70 +293,117 @@ export function AdminReportsScreen() {
     [rows, includeCancelled]
   );
 
-  const rollup = useMemo(() => rollupInvoices(effectiveRows), [effectiveRows]);
+  // Full-window equivalent: what the Totals card + PDF/CSV run against.
+  const windowEffectiveRows = useMemo(
+    () =>
+      includeCancelled
+        ? windowRows
+        : windowRows.filter((r) => r.invoice.status !== "CANCELLED"),
+    [windowRows, includeCancelled]
+  );
+
+  const rollup = useMemo(
+    () => rollupInvoices(windowEffectiveRows),
+    [windowEffectiveRows]
+  );
 
   const reportTitle = includeCancelled
     ? "Cancelled Invoices Report"
     : "Invoice Report";
-  const rangeLabel =
-    RANGE_PRESETS.find((p) => p.key === rangeKey)?.label ?? "All time";
+  const rangeLabel = range.label;
+
+  // Plant-scope suffix woven into export filename + PDF subtitle so a
+  // plant manager's forwarded artifact is never mistaken for org-wide.
+  const plantSuffix = scopePlantId ? ` · Plant: ${scopePlantName ?? scopePlantId}` : "";
+  const plantSlugForFilename = scopePlantId
+    ? `-plant-${(scopePlantName ?? scopePlantId).replace(/[^A-Za-z0-9]+/g, "_")}`
+    : "";
 
   const onShareCsv = useCallback(async () => {
-    if (effectiveRows.length === 0) return;
-    const csv = toCsv(effectiveRows);
+    if (windowEffectiveRows.length === 0) return;
+    // For plant scope, prepend a comment line so the recipient can see
+    // scope at a glance even in a spreadsheet app.
+    const headerHint = scopePlantId
+      ? `# Plant scope: ${scopePlantName ?? scopePlantId}\n`
+      : "";
+    const csv = headerHint + toCsv(windowEffectiveRows);
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     await Share.share({
-      title: `daninath-invoices-${stamp}.csv`,
+      title: `daninath-invoices${plantSlugForFilename}-${stamp}.csv`,
       message: csv,
     });
-  }, [effectiveRows]);
+  }, [windowEffectiveRows, scopePlantId, scopePlantName, plantSlugForFilename]);
 
   const onSharePdf = useCallback(async () => {
-    if (effectiveRows.length === 0) return;
+    if (windowEffectiveRows.length === 0) return;
     await shareInvoiceReportPdf({
-      rows: effectiveRows,
+      rows: windowEffectiveRows,
       rollup,
       title: reportTitle,
-      rangeLabel,
+      rangeLabel: rangeLabel + plantSuffix,
     });
-  }, [effectiveRows, rollup, reportTitle, rangeLabel]);
+  }, [windowEffectiveRows, rollup, reportTitle, rangeLabel, plantSuffix]);
+
+  // ---------- render guards ----------
+  // Session may not be hydrated yet on first mount — render nothing so we
+  // don't flash an "access denied" card during auth restore.
+  if (!profile) return null;
+  if (profile.role !== "admin" && profile.role !== "plant") {
+    return (
+      <View style={styles.center}>
+        <Card>
+          <Card.Content>
+            <Text>Yeh screen sirf admin aur plant manager ke liye hai.</Text>
+          </Card.Content>
+        </Card>
+      </View>
+    );
+  }
+  if (isPlant && !scopePlantId) {
+    return (
+      <View style={styles.center}>
+        <Card>
+          <Card.Content>
+            <Text>
+              Aapka plant assignment nahi hai. Admin se plant assign karwane ke
+              liye boliye.
+            </Text>
+          </Card.Content>
+        </Card>
+      </View>
+    );
+  }
+
+  // Plant-user dimension chips: hide "Plant" because scopePlantId already
+  // pins it, and Firestore rejects duplicate equality on the same field.
+  const DIMENSION_CHIPS = isPlant
+    ? ([
+        ["none", "None"],
+        ["status", "Status"],
+        ["paymentStatus", "Payment"],
+        ["shop", "Shop"],
+        ["pickup", "Pickup boy"],
+      ] as const)
+    : ([
+        ["none", "None"],
+        ["status", "Status"],
+        ["paymentStatus", "Payment"],
+        ["shop", "Shop"],
+        ["plant", "Plant"],
+        ["pickup", "Pickup boy"],
+      ] as const);
 
   // ---------- render ----------
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      <Card>
-        <Card.Title title="Date range" />
-        <Card.Content>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={styles.chipRow}>
-              {RANGE_PRESETS.map((p) => (
-                <Chip
-                  key={p.key}
-                  selected={rangeKey === p.key}
-                  onPress={() => setRangeKey(p.key)}
-                  compact
-                >
-                  {p.label}
-                </Chip>
-              ))}
-            </View>
-          </ScrollView>
-        </Card.Content>
-      </Card>
+      <DateRangeCard onChange={setRange} initialKey="last30" />
 
       <Card>
         <Card.Title title="Filter by" />
         <Card.Content style={{ gap: 8 }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             <View style={styles.chipRow}>
-              {([
-                ["none", "None"],
-                ["status", "Status"],
-                ["paymentStatus", "Payment"],
-                ["shop", "Shop"],
-                ["plant", "Plant"],
-                ["pickup", "Pickup boy"],
-              ] as const).map(([value, label]) => (
+              {DIMENSION_CHIPS.map(([value, label]) => (
                 <Chip
                   key={value}
                   selected={dimensionKind === value}
@@ -326,14 +459,34 @@ export function AdminReportsScreen() {
         </Card.Content>
       </Card>
 
+      {isPlant ? (
+        <HelperText type="info" visible>
+          Aapke plant ({scopePlantName ?? scopePlantId}) ki invoices dikh rahi
+          hain. Doosre plants ki data yahan nahi aayega.
+        </HelperText>
+      ) : null}
+
       <Card>
-        <Card.Title title="Totals" subtitle={`${rollup.count} invoices`} />
+        <Card.Title
+          title="Totals"
+          subtitle={
+            windowLoading
+              ? "Loading full window…"
+              : `${rollup.count} invoices · ${rangeLabel}${plantSuffix}`
+          }
+        />
         <Card.Content style={{ gap: 6 }}>
           <Row label="Total billed" value={formatINR(rollup.totalAmount)} />
           <Row label="Commission" value={formatINR(rollup.commissionAmount)} />
-          <Row label="Net payable" value={formatINR(rollup.netPayable)} bold />
+          <Row label="Platform payable" value={formatINR(rollup.netPayable)} bold />
           <Row label="Amount paid" value={formatINR(rollup.amountPaid)} />
           <Row label="Outstanding" value={formatINR(rollup.outstanding)} bold />
+          {windowTruncated ? (
+            <HelperText type="info" visible>
+              Showing the most recent {WINDOW_CAP} invoices — the period holds
+              more. Narrow the date range for exact totals.
+            </HelperText>
+          ) : null}
         </Card.Content>
       </Card>
 
@@ -342,7 +495,7 @@ export function AdminReportsScreen() {
           mode="contained"
           icon="file-pdf-box"
           onPress={onSharePdf}
-          disabled={effectiveRows.length === 0}
+          disabled={windowEffectiveRows.length === 0 || windowLoading}
           style={{ flex: 1 }}
         >
           Share PDF
@@ -351,10 +504,10 @@ export function AdminReportsScreen() {
           mode="contained-tonal"
           icon="file-delimited"
           onPress={onShareCsv}
-          disabled={effectiveRows.length === 0}
+          disabled={windowEffectiveRows.length === 0 || windowLoading}
           style={{ flex: 1 }}
         >
-          CSV ({effectiveRows.length})
+          CSV ({windowEffectiveRows.length})
         </Button>
       </View>
 
@@ -382,7 +535,11 @@ export function AdminReportsScreen() {
             </Card>
           }
           renderItem={({ item }) => (
-            <Card>
+            <Card
+              onPress={() =>
+                nav.navigate("InvoiceDetail", { invoiceId: item.invoice.invoiceId })
+              }
+            >
               <Card.Content>
                 <View style={styles.rowTop}>
                   <View style={{ flex: 1 }}>

@@ -11,6 +11,8 @@ import { EmployeeAttendanceMonthScreen } from "@/features/employees/EmployeeAtte
 import { InvoiceDetailScreen } from "@/features/invoices/InvoiceDetailScreen";
 import { NotificationsListScreen } from "@/features/notifications/NotificationsListScreen";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
+import { AdminReportsScreen } from "@/features/admin/AdminReportsScreen";
+import { ShopBalanceReportScreen } from "@/features/admin/ShopBalanceReportScreen";
 import { BrandHeader } from "@/ui/BrandHeader";
 
 export type PlantStackParamList = {
@@ -23,6 +25,11 @@ export type PlantStackParamList = {
   EmployeeAttendanceMonth: { employeeId: string };
   InvoiceDetail: { invoiceId: string };
   Notifications: undefined;
+  // Read-only report screens — shared with admin. Plant-manager sees
+  // them hard-scoped to their own plant (screens gate on profile.role
+  // + profile.plantId; Firestore rules are the final guard).
+  Reports: undefined;
+  ShopBalances: undefined;
 };
 
 const Stack = createNativeStackNavigator<PlantStackParamList>();
@@ -81,6 +88,16 @@ export function PlantStack() {
         name="Notifications"
         component={NotificationsWrapper}
         options={{ title: "Notifications" }}
+      />
+      <Stack.Screen
+        name="Reports"
+        component={AdminReportsScreen}
+        options={{ title: "Reports" }}
+      />
+      <Stack.Screen
+        name="ShopBalances"
+        component={ShopBalanceReportScreen}
+        options={{ title: "Shop balances" }}
       />
     </Stack.Navigator>
   );

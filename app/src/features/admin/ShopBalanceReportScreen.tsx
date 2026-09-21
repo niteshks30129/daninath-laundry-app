@@ -9,13 +9,16 @@ import {
   HelperText,
   Text,
 } from "react-native-paper";
-import { RANGE_PRESETS, type RangePresetKey } from "@/lib/reports";
+import firestore from "@react-native-firebase/firestore";
+import { PlantDocSchema } from "@laundry/shared";
 import {
   loadShopBalances,
   type ShopBalanceRow,
 } from "@/lib/shopBalanceReport";
 import { shareShopBalanceReportPdf } from "@/lib/shareReport";
 import { formatINR } from "@/lib/money";
+import { useSession } from "@/store/session";
+import { DateRangeCard, initialDateRange, type DateRange } from "./DateRangeCard";
 
 /**
  * Admin "Shop Balance Report" — BLUEPRINT_v2 §18 Module 2.
@@ -39,7 +42,37 @@ interface CsvField {
 }
 
 export function ShopBalanceReportScreen() {
-  const [rangeKey, setRangeKey] = useState<RangePresetKey>("last30");
+  // Screen is shared by admin (unscoped) and plant-manager (scoped to
+  // own plantId — see LoadShopBalancesArgs.plantId). The plant view
+  // depends on writers denormalising plantId onto non-cashier remittances,
+  // so pre-launch remittances will not appear for a plant caller.
+  const profile = useSession((s) => s.profile);
+  const isPlant = profile?.role === "plant";
+  const scopePlantId = isPlant ? profile?.plantId : undefined;
+  const [scopePlantName, setScopePlantName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!scopePlantId) {
+      setScopePlantName(null);
+      return;
+    }
+    let cancelled = false;
+    firestore()
+      .doc(`plants/${scopePlantId}`)
+      .get()
+      .then((snap) => {
+        if (cancelled) return;
+        const p = PlantDocSchema.safeParse(snap.data());
+        setScopePlantName(p.success ? p.data.name : null);
+      })
+      .catch(() => {
+        if (!cancelled) setScopePlantName(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [scopePlantId]);
+
+  const [range, setRange] = useState<DateRange>(() => initialDateRange("last30"));
 
   const [rows, setRows] = useState<ShopBalanceRow[]>([]);
   const [totals, setTotals] = useState<ShopBalanceRow["balance"] | null>(null);
@@ -48,18 +81,19 @@ export function ShopBalanceReportScreen() {
   const [truncated, setTruncated] = useState(false);
   const [diag, setDiag] = useState<{ inv: number; rem: number }>({ inv: 0, rem: 0 });
 
-  const range = useMemo(() => {
-    const preset = RANGE_PRESETS.find((p) => p.key === rangeKey);
-    return preset ? preset.resolve() : {};
-  }, [rangeKey]);
+  // Plant caller without a plantId: never issue the query — rules would
+  // 403 the plant-scoped path anyway, and admin-view would leak.
+  const fetchDisabled = isPlant && !scopePlantId;
 
   const fetch = useCallback(async () => {
+    if (fetchDisabled) return;
     setLoading(true);
     setError(null);
     try {
       const result = await loadShopBalances({
         fromMs: range.fromMs,
         toMs: range.toMs,
+        plantId: scopePlantId,
       });
       setRows(result.rows);
       setTotals(result.totals);
@@ -73,69 +107,99 @@ export function ShopBalanceReportScreen() {
     } finally {
       setLoading(false);
     }
-  }, [range.fromMs, range.toMs]);
+  }, [range.fromMs, range.toMs, scopePlantId, fetchDisabled]);
 
   useEffect(() => {
     void fetch();
   }, [fetch]);
 
-  const rangeLabel = useMemo(
-    () => RANGE_PRESETS.find((p) => p.key === rangeKey)?.label ?? "All time",
-    [rangeKey],
-  );
+  const rangeLabel = range.label;
+
+  const plantSuffix = scopePlantId
+    ? ` · Plant: ${scopePlantName ?? scopePlantId}`
+    : "";
+  const plantSlugForFilename = scopePlantId
+    ? `-plant-${(scopePlantName ?? scopePlantId).replace(/[^A-Za-z0-9]+/g, "_")}`
+    : "";
 
   const onShareCsv = useCallback(async () => {
     if (rows.length === 0) return;
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const csv = toCsv(
-      rows.map(
-        (r): CsvField => ({
-          shopId: r.shopId,
-          shopLabel: r.shopLabel,
-          invoiceCount: r.invoiceCount,
-          ...r.balance,
-        }),
-      ),
-    );
+    const headerHint = scopePlantId
+      ? `# Plant scope: ${scopePlantName ?? scopePlantId}\n`
+      : "";
+    const csv =
+      headerHint +
+      toCsv(
+        rows.map(
+          (r): CsvField => ({
+            shopId: r.shopId,
+            shopLabel: r.shopLabel,
+            invoiceCount: r.invoiceCount,
+            ...r.balance,
+          }),
+        ),
+      );
     await Share.share({
-      title: `shop-balances-${stamp}.csv`,
+      title: `shop-balances${plantSlugForFilename}-${stamp}.csv`,
       message: csv,
     });
-  }, [rows]);
+  }, [rows, scopePlantId, scopePlantName, plantSlugForFilename]);
 
   const onSharePdf = useCallback(async () => {
     if (rows.length === 0 || !totals) return;
-    await shareShopBalanceReportPdf({ rows, totals, rangeLabel });
-  }, [rows, totals, rangeLabel]);
+    await shareShopBalanceReportPdf({
+      rows,
+      totals,
+      rangeLabel: rangeLabel + plantSuffix,
+    });
+  }, [rows, totals, rangeLabel, plantSuffix]);
+
+  // ---------- render guards ----------
+  if (!profile) return null;
+  if (profile.role !== "admin" && profile.role !== "plant") {
+    return (
+      <View style={styles.center}>
+        <Card>
+          <Card.Content>
+            <Text>Yeh screen sirf admin aur plant manager ke liye hai.</Text>
+          </Card.Content>
+        </Card>
+      </View>
+    );
+  }
+  if (isPlant && !scopePlantId) {
+    return (
+      <View style={styles.center}>
+        <Card>
+          <Card.Content>
+            <Text>
+              Aapka plant assignment nahi hai. Admin se plant assign karwane ke
+              liye boliye.
+            </Text>
+          </Card.Content>
+        </Card>
+      </View>
+    );
+  }
 
   return (
     <ScrollView contentContainerStyle={styles.container}>
-      {/* Date range */}
-      <Card>
-        <Card.Title title="Date range" />
-        <Card.Content>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <View style={styles.chipRow}>
-              {RANGE_PRESETS.map((p) => (
-                <Chip
-                  key={p.key}
-                  selected={rangeKey === p.key}
-                  onPress={() => setRangeKey(p.key)}
-                  compact
-                >
-                  {p.label}
-                </Chip>
-              ))}
-            </View>
-          </ScrollView>
-        </Card.Content>
-      </Card>
+      <DateRangeCard onChange={setRange} initialKey="last30" />
+
+      {isPlant ? (
+        <HelperText type="info" visible>
+          Aapke plant ({scopePlantName ?? scopePlantId}) ki activity dikh rahi
+          hai. Purane remittances jinke saath plant tag nahi hai, ye rollout
+          ke baad ke docs se hi count honge.
+        </HelperText>
+      ) : null}
 
       {/* Grand totals */}
       <Card>
         <Card.Title
           title="Grand totals"
-          subtitle={`${rows.length} shop(s) · ${diag.inv} invoice(s) · ${diag.rem} remittance(s)`}
+          subtitle={`${rows.length} shop(s) · ${diag.inv} invoice(s) · ${diag.rem} remittance(s)${plantSuffix}`}
         />
         <Card.Content style={{ gap: 6 }}>
           {totals ? (
@@ -208,7 +272,11 @@ export function ShopBalanceReportScreen() {
       ) : rows.length === 0 ? (
         <Card>
           <Card.Content>
-            <Text>No shop activity in this range.</Text>
+            <Text>
+              {isPlant
+                ? "Is period mein aapke plant ke saath koi shop activity nahi hui — ya woh purane records hain jinke saath plant tag nahi hai."
+                : "No shop activity in this range."}
+            </Text>
           </Card.Content>
         </Card>
       ) : (
